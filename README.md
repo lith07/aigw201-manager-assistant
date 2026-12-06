@@ -151,5 +151,10 @@ _TODO (Step 9):_ `pytest` results and demo GIF.
 
 ## 11. Notes on version matching
 
-The ML libraries in `requirements.txt` (pandas, numpy, scikit-learn, xgboost, joblib) are pinned.
-The Kaggle training notebook installs the **same versions**, so the `.joblib` models load on the laptop without errors.
+The ML libraries in `requirements.txt` (pandas, numpy, scikit-learn, xgboost, shap, joblib, pyarrow) are pinned.
+The Kaggle training notebook installs the **same versions** of pandas, scikit-learn, xgboost, shap, joblib and pyarrow, so the `.joblib` models load on the laptop without errors.
+
+numpy is the one exception. Kaggle imports numpy before the first cell runs, and replacing a numpy that is already loaded breaks every later import.
+So the notebook keeps Kaggle's numpy 2.x and tells pip not to change any library that is already loaded.
+Model files written with numpy 2.x load with the laptop's newer numpy 2.4.6, and the notebook records the numpy it used in `models/metrics.json`.
+If pip ever has to change a loaded library, the notebook stops with a clear "restart the session and Run All again" message instead of failing later.
