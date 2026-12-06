@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 1 of 10 (project skeleton). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 2 of 10 (EDA notebook). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -34,9 +34,13 @@ The LLM decides by itself when to call a Python tool (**function calling**), run
 **Online Retail II** (UCI Machine Learning Repository, also mirrored on Kaggle): about 1 million transactions of a UK online gift retailer, Dec 2009 to Dec 2011.
 Columns: `Invoice, StockCode, Description, Quantity, InvoiceDate, Price, Customer ID, Country`.
 
-Why this dataset: it supports both business questions (sales, products, countries) and ML tasks on customers (segmentation, churn, forecasting). _TODO (Step 2): EDA summary and link._
+Why this dataset: it supports both business questions (sales, products, countries) and ML tasks on customers (segmentation, churn, forecasting).
 
-The raw file is **not** stored in git. Put it in `data/raw/` (see Setup).
+- Source: Chen, D. (2012). *Online Retail II* [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D (CC BY 4.0)
+- Kaggle mirror used by the notebooks: [Online Retail II UCI](https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci)
+- EDA: [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb). _TODO: key numbers from the Kaggle run._
+
+The raw file is **not** stored in git. To run anything locally, put it in `data/raw/`.
 
 ## 3. Project structure
 
@@ -78,18 +82,28 @@ pytest
 
 If PowerShell blocks `Activate.ps1`, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
-## 5. Running the system
+## 5. Notebooks (run on Kaggle)
+
+| Notebook | Purpose | Kaggle settings |
+|---|---|---|
+| `01_eda.ipynb` | Data quality, sales, customers, churn and forecast checks; saves report figures | Input: Online Retail II UCI; CPU; internet off |
+| `02_train_models.ipynb` | _TODO (Step 4)_ | |
+| `03_ollama_server.ipynb` | _TODO (Step 6)_ | GPU; internet on |
+
+To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Import Notebook** and upload the `.ipynb` file. Add the dataset with **Add Input**, then **Run All**. Outputs (figures, JSON) appear under `/kaggle/working`, where you can download them.
+
+## 6. Running the system
 
 _TODO (Steps 6 and 8):_
 1. Start the Ollama + ngrok notebook on Kaggle and copy its public URL.
 2. Put that URL in `.env` as `OLLAMA_BASE_URL`.
 3. Run `streamlit run app.py`.
 
-## 6. Data pipeline
+## 7. Data pipeline
 
 _TODO (Step 3):_ ingestion, cleaning (cancellations, missing Customer ID, outliers), feature engineering (RFM, churn label), scaling.
 
-## 7. ML models and results
+## 8. ML models and results
 
 _TODO (Step 4):_
 
@@ -101,15 +115,15 @@ _TODO (Step 4):_
 
 Trained model download link: _TODO_
 
-## 8. Function calling (tools)
+## 9. Function calling (tools)
 
 _TODO (Steps 5 and 7):_ list of tools, their descriptions, and an example tool-call trace.
 
-## 9. Tests and demo
+## 10. Tests and demo
 
 _TODO (Step 9):_ `pytest` results and demo GIF.
 
-## 10. Notes on version matching
+## 11. Notes on version matching
 
 The ML libraries in `requirements.txt` (pandas, numpy, scikit-learn, xgboost, joblib) are pinned.
 The Kaggle training notebook installs the **same versions**, so the `.joblib` models load on the laptop without errors.
