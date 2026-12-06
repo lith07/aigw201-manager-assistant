@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 4 of 10 (model training). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 5 of 10 (chatbot tools). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -139,7 +139,32 @@ Code: `src/models/`, trained in `notebooks/02_train_models.ipynb` (on Kaggle).
 
 Saved files in `models/`: `segmentation.joblib`, `churn_model.joblib`, `forecast_model.joblib` (each a dict with the fitted scikit-learn pipeline and its metadata) and `metrics.json`.
 
-_TODO: results table from the Kaggle run, and the model download link._
+### Results (Kaggle run of commit `55944d3`; full numbers in `models/metrics.json`, charts in `report/figures/11-19`)
+
+**Segmentation:** k = 4 (silhouette 0.363). k = 2 scores higher (0.439) but two groups are too coarse to act on.
+
+| Segment | Customers | Median days since last order | Median orders | Median spend | Share of revenue |
+|---|---|---|---|---|---|
+| Champions | 1,168 (20%) | 16 | 13 | £4,905 | 73% |
+| At-risk big spenders | 1,469 (25%) | 178 | 4 | £1,447 | 17% |
+| Promising newcomers | 1,231 (21%) | 23 | 3 | £715 | 6% |
+| Hibernating | 1,971 (34%) | 400 | 1 | £269 | 4% |
+
+**Churn:** trained on 29,816 snapshot rows (Dec 2010 to Jun 2011), tested on the 4,316 customers active at 1 Sep 2011.
+
+| Model | CV ROC-AUC | Test ROC-AUC | Precision | Recall | F1 | Accuracy |
+|---|---|---|---|---|---|---|
+| Logistic Regression | 0.783 | 0.767 | 0.656 | 0.832 | 0.733 | 0.695 |
+| Random Forest | 0.789 | 0.774 | 0.654 | 0.846 | 0.738 | 0.696 |
+| **XGBoost (chosen)** | **0.790** | 0.767 | 0.623 | 0.922 | 0.744 | 0.680 |
+
+- The model is chosen on cross-validation ROC-AUC, so the test set stays unseen. The three models are within 0.01 of each other, so the features matter more than the algorithm.
+- XGBoost catches 92% of the customers who really churn, but 38% of the customers it flags do come back. The training snapshots have more churn (64%) than the test snapshot (50%), because the 90 days after 1 Sep fall in the Christmas season. For a retention campaign, missing a churner costs more than one extra offer, so this trade-off is acceptable.
+- Top churn drivers (mean |SHAP|): number of orders, days since the last order, total spend.
+
+**Revenue forecast (stretch):** backtest MAPE 6.7% for the model vs 6.5% for "same month last year". The model wins in November (1.2% vs 2.8% error), the baseline wins in September and October. With only two years of history the simple baseline is hard to beat. The model's advantage is that it can finish a partial month: December 2011 = £445K already sold + £508K expected = **£953K**; January 2012 = **£626K**.
+
+_TODO (Step 10): public download link for the models._
 
 ## 9. Function calling (tools)
 

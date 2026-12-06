@@ -1,0 +1,252 @@
+{
+  "library_versions": {
+    "pandas": "2.3.3",
+    "scikit-learn": "1.9.1",
+    "xgboost": "3.2.0",
+    "joblib": "1.6.0",
+    "numpy": "2.1.3"
+  },
+  "code_commit": "55944d3 Fix Kaggle install: keep the preloaded numpy, stop cleanly if a restart is needed",
+  "cleaning": {
+    "rows_in": 1067371,
+    "rows_out": 997035,
+    "steps": [
+      {
+        "step": "Drop exact duplicate rows",
+        "rows_before": 1067371,
+        "rows_removed": 34335,
+        "rows_after": 1033036,
+        "pct_of_raw_removed": 3.22
+      },
+      {
+        "step": "Remove cancellations and the purchases they reverse",
+        "rows_before": 1033036,
+        "rows_removed": 25436,
+        "rows_after": 1007600,
+        "pct_of_raw_removed": 2.38
+      },
+      {
+        "step": "Drop bad-debt adjustments",
+        "rows_before": 1007600,
+        "rows_removed": 6,
+        "rows_after": 1007594,
+        "pct_of_raw_removed": 0.0
+      },
+      {
+        "step": "Drop non-product stock codes",
+        "rows_before": 1007594,
+        "rows_removed": 4632,
+        "rows_after": 1002962,
+        "pct_of_raw_removed": 0.43
+      },
+      {
+        "step": "Drop quantity <= 0 or price <= 0",
+        "rows_before": 1002962,
+        "rows_removed": 5927,
+        "rows_after": 997035,
+        "pct_of_raw_removed": 0.56
+      }
+    ]
+  },
+  "segmentation": {
+    "k": 4,
+    "silhouette": 0.3633948209917241,
+    "k_scores": {
+      "0": {
+        "k": 2,
+        "inertia": 8544.7392172801,
+        "silhouette": 0.438846599
+      },
+      "1": {
+        "k": 3,
+        "inertia": 6328.1250720122,
+        "silhouette": 0.346778581
+      },
+      "2": {
+        "k": 4,
+        "inertia": 4923.4035726114,
+        "silhouette": 0.363394821
+      },
+      "3": {
+        "k": 5,
+        "inertia": 4103.7531049926,
+        "silhouette": 0.3392409548
+      },
+      "4": {
+        "k": 6,
+        "inertia": 3557.082912249,
+        "silhouette": 0.3338098337
+      },
+      "5": {
+        "k": 7,
+        "inertia": 3182.4314786092,
+        "silhouette": 0.3032674943
+      },
+      "6": {
+        "k": 8,
+        "inertia": 2893.5689928567,
+        "silhouette": 0.3065318252
+      }
+    },
+    "segment_names": {
+      "0": "Champions",
+      "1": "Promising newcomers",
+      "2": "Hibernating",
+      "3": "At-risk big spenders"
+    },
+    "profile": {
+      "Champions": {
+        "customers": 1168,
+        "median_recency_days": 16.0,
+        "median_orders": 13.0,
+        "median_spend": 4905.385,
+        "total_revenue": 12085806.65,
+        "share_of_customers": 0.2000342524,
+        "share_of_revenue": 0.7339383559
+      },
+      "At-risk big spenders": {
+        "customers": 1469,
+        "median_recency_days": 178.0,
+        "median_orders": 4.0,
+        "median_spend": 1446.95,
+        "total_revenue": 2733848.85,
+        "share_of_customers": 0.2515841754,
+        "share_of_revenue": 0.1660192479
+      },
+      "Promising newcomers": {
+        "customers": 1231,
+        "median_recency_days": 23.0,
+        "median_orders": 3.0,
+        "median_spend": 714.96,
+        "total_revenue": 1029667.45,
+        "share_of_customers": 0.2108237712,
+        "share_of_revenue": 0.0625289199
+      },
+      "Hibernating": {
+        "customers": 1971,
+        "median_recency_days": 400.0,
+        "median_orders": 1.0,
+        "median_spend": 269.37,
+        "total_revenue": 617736.65,
+        "share_of_customers": 0.337557801,
+        "share_of_revenue": 0.0375134763
+      }
+    }
+  },
+  "churn": {
+    "test_cutoff": "2011-09-01",
+    "train_rows": 29816,
+    "test_rows": 4316,
+    "best_model": "XGBoost",
+    "comparison": {
+      "Logistic Regression": {
+        "cv_roc_auc": 0.7826776765,
+        "cv_f1": 0.78212895,
+        "accuracy": 0.6948563485,
+        "precision": 0.6558089034,
+        "recall": 0.8319559229,
+        "f1": 0.7334547662,
+        "roc_auc": 0.7669592859,
+        "best_params": {
+          "C": 1.0
+        }
+      },
+      "Random Forest": {
+        "cv_roc_auc": 0.7892661131,
+        "cv_f1": 0.7916067543,
+        "accuracy": 0.6964782206,
+        "precision": 0.6540099361,
+        "recall": 0.8461891644,
+        "f1": 0.7377902322,
+        "roc_auc": 0.7744257354,
+        "best_params": {
+          "max_depth": 6,
+          "min_samples_leaf": 5,
+          "n_estimators": 400
+        }
+      },
+      "XGBoost": {
+        "cv_roc_auc": 0.7895175056,
+        "cv_f1": 0.824638345,
+        "accuracy": 0.6795644115,
+        "precision": 0.6233322991,
+        "recall": 0.922405877,
+        "f1": 0.7439363081,
+        "roc_auc": 0.7668375223,
+        "best_params": {
+          "learning_rate": 0.05,
+          "max_depth": 3,
+          "n_estimators": 200,
+          "subsample": 0.8
+        }
+      }
+    },
+    "best_model_test_metrics": {
+      "accuracy": 0.6795644114921223,
+      "precision": 0.6233322991002171,
+      "recall": 0.9224058769513315,
+      "f1": 0.7439363080910942,
+      "roc_auc": 0.7668375222589017,
+      "confusion_matrix": [
+        [
+          924,
+          1214
+        ],
+        [
+          169,
+          2009
+        ]
+      ]
+    },
+    "shap_importance": {
+      "frequency": 0.442,
+      "recency_days": 0.2577,
+      "monetary": 0.2015,
+      "tenure_days": 0.1531,
+      "days_between_orders": 0.1509,
+      "revenue_last_90d": 0.1134,
+      "orders_last_90d": 0.0677,
+      "is_uk": 0.0553,
+      "n_products": 0.0551
+    }
+  },
+  "forecast": {
+    "backtest": {
+      "2011-09-01T00:00:00.000": {
+        "actual": 1017635.41,
+        "model_forecast": 843091.4302019177,
+        "seasonal_naive": 853963.08,
+        "model_error_pct": 17.1519168931,
+        "naive_error_pct": 16.0835922563
+      },
+      "2011-10-01T00:00:00.000": {
+        "actual": 1072895.26,
+        "model_forecast": 1091031.7085415449,
+        "seasonal_naive": 1066365.41,
+        "model_error_pct": 1.6904211639,
+        "naive_error_pct": 0.6086195217
+      },
+      "2011-11-01T00:00:00.000": {
+        "actual": 1439148.8900000001,
+        "model_forecast": 1421498.5338477346,
+        "seasonal_naive": 1398304.27,
+        "model_error_pct": 1.2264440653,
+        "naive_error_pct": 2.8381094051
+      }
+    },
+    "mape_model": 6.689594040772221,
+    "mape_seasonal_naive": 6.510107061025663,
+    "upcoming": {
+      "2011-12-01T00:00:00.000": {
+        "actual_so_far": 445130.3099999999,
+        "forecast_rest": 508255.5332410365,
+        "forecast_total": 953385.8432410364
+      },
+      "2012-01-01T00:00:00.000": {
+        "actual_so_far": 0.0,
+        "forecast_rest": 625882.9915202947,
+        "forecast_total": 625882.9915202947
+      }
+    }
+  }
+}
