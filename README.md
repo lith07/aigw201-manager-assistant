@@ -38,7 +38,13 @@ Why this dataset: it supports both business questions (sales, products, countrie
 
 - Source: Chen, D. (2012). *Online Retail II* [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D (CC BY 4.0)
 - Kaggle mirror used by the notebooks: [Online Retail II UCI](https://www.kaggle.com/datasets/mashlyn/online-retail-ii-uci)
-- EDA: [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb). _TODO: key numbers from the Kaggle run._
+- EDA: [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb), with figures in `report/figures/` and numbers in `report/eda_summary.json`. Key numbers:
+  - 1,067,371 raw rows; 996,305 (93%) kept after basic cleaning; 5,833 customers.
+  - 22.8% of rows have no Customer ID (13.5% of revenue); 3.2% exact duplicates; 1.8% cancellations.
+  - The UK brings 85% of revenue; the top 20% of customers bring 77%; November is the peak month.
+  - Churn (no purchase in the next 90 days) at the 1 Sep 2011 cutoff: 50% of 4,313 customers.
+  - Seasonal-naive monthly forecast ("same month last year"): MAPE 8.7%, the baseline to beat.
+- Dates: the data ends on 9 Dec 2011, so the assistant treats that date as "today" when a question says "last month" or "this year".
 
 The raw file is **not** stored in git. To run anything locally, put it in `data/raw/`.
 

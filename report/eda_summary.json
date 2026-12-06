@@ -1,0 +1,65 @@
+{
+  "data_file": "online_retail_II.csv",
+  "rows_raw": 1067371,
+  "rows_after_basic_cleaning": 996305,
+  "period": [
+    "2009-12-01",
+    "2011-12-09"
+  ],
+  "data_quality": {
+    "Missing Customer ID": {
+      "rows": 243007,
+      "pct": 22.77
+    },
+    "Missing Description": {
+      "rows": 4382,
+      "pct": 0.41
+    },
+    "Exact duplicate rows": {
+      "rows": 34335,
+      "pct": 3.22
+    },
+    "Cancelled invoices (start with 'C')": {
+      "rows": 19494,
+      "pct": 1.83
+    },
+    "Bad-debt adjustments (start with 'A')": {
+      "rows": 6,
+      "pct": 0.0
+    },
+    "Quantity <= 0 (not a cancellation)": {
+      "rows": 3457,
+      "pct": 0.32
+    },
+    "Price <= 0": {
+      "rows": 6207,
+      "pct": 0.58
+    },
+    "Non-product StockCode (POST, M, DOT, ...)": {
+      "rows": 6093,
+      "pct": 0.57
+    }
+  },
+  "purchase_lines_reversed_by_cancellation": 6909,
+  "customers": 5833,
+  "uk_revenue_share": 0.8541,
+  "top20_customer_revenue_share": 0.7664,
+  "churn_rate_by_cutoff": {
+    "2010-12-01": 0.6687,
+    "2011-03-01": 0.6314,
+    "2011-06-01": 0.634,
+    "2011-09-01": 0.5048
+  },
+  "full_months": 24,
+  "seasonal_naive_mape": 0.0866,
+  "findings": [
+    "1,067,371 raw rows from 01 Dec 2009 to 09 Dec 2011; 996,305 rows (93%) remain after basic cleaning.",
+    "22.8% of rows have no Customer ID; they still carry 13.5% of revenue, so sales totals keep them but customer models cannot.",
+    "1.8% of rows are cancellations, and 6,909 purchase lines are reversed by one.",
+    "The UK brings 85% of revenue; revenue peaks in November 2011.",
+    "The top 20% of customers bring 77% of revenue.",
+    "RFM features are right-skewed (Monetary skew 26.7); log1p brings it to 0.3.",
+    "Churn rate at the 01 Sep 2011 cutoff: 50% of 4,313 customers.",
+    "24 full months of history for forecasting."
+  ]
+}
