@@ -1,0 +1,84 @@
+"""Checks the tools against the real Online Retail II outputs (skipped when they are not present).
+
+They need data/processed/ (from the pipeline or aigw201_outputs.zip) and models/*.joblib.
+The expected numbers come from files written independently by the Kaggle training run.
+"""
+
+import json
+
+import pandas as pd
+import pytest
+
+from src.config import get_settings
+from src.tools.store import get_store
+
+SETTINGS = get_settings()
+PROCESSED = SETTINGS.data_dir / "processed"
+NEEDED = [
+    PROCESSED / "transactions.parquet",
+    PROCESSED / "monthly.parquet",
+    SETTINGS.models_dir / "metrics.json",
+    SETTINGS.models_dir / "churn_model.joblib",
+]
+
+pytestmark = pytest.mark.skipif(
+    not all(path.exists() for path in NEEDED), reason="real data or models not available"
+)
+
+
+@pytest.fixture(scope="module")
+def store():
+    return get_store()
+
+
+@pytest.fixture(scope="module")
+def metrics():
+    return json.loads((SETTINGS.models_dir / "metrics.json").read_text(encoding="utf-8"))
+
+
+def test_today_is_the_last_day_of_the_data(store):
+    assert store.today == pd.Timestamp("2011-12-09")
+
+
+def test_monthly_revenue_matches_the_pipeline(store):
+    from src.tools.sales import sales_summary, sales_trend
+
+    monthly = pd.read_parquet(PROCESSED / "monthly.parquet").set_index("month")
+    november = monthly.loc[pd.Timestamp("2011-11-01"), "revenue"]
+    assert sales_summary(store, "last_month")["revenue_gbp"] == pytest.approx(november, abs=0.01)
+    trend = sales_trend(store, "2011")["points"]
+    assert [p["revenue_gbp"] for p in trend] == pytest.approx(
+        monthly.loc["2011-01-01":"2011-12-01", "revenue"].tolist(), abs=0.01
+    )
+
+
+def test_the_uk_is_the_top_country(store):
+    from src.tools.sales import top_performers
+
+    top = top_performers(store, "country", "all", n=1)["items"][0]
+    assert top["country"] == "United Kingdom" and top["share_of_revenue_pct"] > 80
+
+
+def test_segments_match_the_training_run(store, metrics):
+    from src.tools.customers import customer_segments
+
+    sizes = {s["segment"]: s["customers"] for s in customer_segments(store)["segments"]}
+    trained = {name: p["customers"] for name, p in metrics["segmentation"]["profile"].items()}
+    assert sizes == trained
+
+
+def test_forecast_matches_the_training_run(store, metrics):
+    from src.tools.forecasting import revenue_forecast
+
+    december = revenue_forecast(store, months=1)["forecasts"][0]
+    expected = metrics["forecast"]["upcoming"]["2011-12-01T00:00:00.000"]["forecast_total"]
+    assert december["forecast_total_gbp"] == pytest.approx(expected, abs=0.01)
+
+
+def test_churn_scores_every_active_customer(store):
+    from src.tools.customers import churn_risk
+
+    result = churn_risk(store, top_n=5)
+    assert result["summary"]["customers_scored"] > 4000
+    assert len(result["customers"]) == 5
+    assert all(c["churn_probability"] >= 0.5 for c in result["customers"])

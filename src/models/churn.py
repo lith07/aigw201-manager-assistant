@@ -164,6 +164,24 @@ def shap_explanation(model: Pipeline, X: pd.DataFrame, max_rows: int = 1000):
     return explanation
 
 
+def make_explainer(model: Pipeline, background: pd.DataFrame, max_background: int = 200):
+    """A SHAP explainer for single predictions, compared against `background` customers."""
+    import shap
+
+    sample = background.sample(min(len(background), max_background), random_state=RANDOM_STATE)
+    reference = model.named_steps["prep"].transform(sample[CHURN_FEATURES])
+    return shap.Explainer(model.named_steps["model"], reference, feature_names=feature_names(model))
+
+
+def churn_drivers(explainer, model: Pipeline, X: pd.DataFrame) -> pd.DataFrame:
+    """SHAP value of every feature for every row of X: > 0 pushes towards churn, < 0 away."""
+    explanation = explainer(model.named_steps["prep"].transform(X[CHURN_FEATURES]))
+    values = explanation.values
+    if values.ndim == 3:  # one set of values per class -> keep "churned"
+        values = values[:, :, 1]
+    return pd.DataFrame(values, index=X.index, columns=explanation.feature_names)
+
+
 def mean_abs_shap(explanation) -> pd.Series:
     """Average impact of each feature on the prediction (global importance)."""
     values = np.abs(explanation.values).mean(axis=0)

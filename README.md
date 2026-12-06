@@ -58,7 +58,7 @@ AIGW201/
 │   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
 │   ├── models/            # segmentation, churn, forecast + save/load (Step 4)
 │   ├── viz.py             # shared chart style for report figures
-│   ├── tools/             # functions the LLM can call (Step 5)
+│   ├── tools/             # 6 functions the LLM can call: sales analysis + the 3 ML models (Step 5)
 │   └── agent/             # LangGraph agent + memory (Step 7)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
 ├── models/                # trained .joblib models
@@ -168,7 +168,27 @@ _TODO (Step 10): public download link for the models._
 
 ## 9. Function calling (tools)
 
-_TODO (Steps 5 and 7):_ list of tools, their descriptions, and an example tool-call trace.
+Code: `src/tools/`. Each tool is a plain Python function, wrapped as a LangChain `StructuredTool` with a typed (pydantic) argument schema in `src/tools/registry.py`. The LLM sees each tool's name, description and JSON schema, and decides when to call it.
+
+| Tool | Type | What it answers | Main arguments |
+|---|---|---|---|
+| `sales_summary` | Data analysis | Revenue, orders, customers, units and average order value for a period, compared with the previous period and the same period last year | `period`, `country` |
+| `sales_trend` | Data analysis | Revenue and orders per month, week or day, with the highest and lowest point | `period`, `country`, `granularity` |
+| `top_performers` | Data analysis | Top products, countries or customers | `category`, `period`, `n`, `country`, `metric` |
+| `customer_segments` | ML (KMeans) | Overview of the segments with suggested actions, the segment of given customers, or one segment's top customers | `customer_ids`, `segment` |
+| `churn_risk` | ML (XGBoost + SHAP) | Churn probability and the main reasons for given customers, or the customers most worth saving | `customer_ids`, `segment`, `top_n`, `rank_by` |
+| `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2 months vs last year, with the backtest accuracy | `months` |
+
+How the tools are designed for a small (7B) model:
+
+- **Periods in plain words:** `last_month`, `this_year`, `2011-Q3`, `Nov 2011`, `2011-09-01 to 2011-11-30`, and more. Relative words count back from 9 Dec 2011, the last day in the data. A partial period is flagged and compared like for like (1-9 Dec 2011 vs 1-9 Nov 2011).
+- **Small answers:** each tool returns a compact JSON dict (under about 2,000 characters), with notes that stop the model from over-reading the numbers (for example, guest orders have no customer ID).
+- **Errors the model can fix:** an unknown country, segment or period comes back as `{"error": "..."}` with a hint such as "Did you mean: Germany?". The chat does not crash.
+- **Chaining:** `top_performers` returns `customer_id` values that `churn_risk` and `customer_segments` accept. Example: "Who were our top 5 customers this year, and are any of them likely to leave?" calls `top_performers(category="customer", period="this_year")`, then `churn_risk(customer_ids=[...])`.
+- **Business-friendly ML output:** churn lists rank predicted churners by value at risk (probability x last-12-month spend), and every customer comes with the 2 features that raise their risk most (SHAP), in plain words.
+- Data and models load once (`src/tools/store.py`); the first call takes a few seconds.
+
+_TODO (Step 7): an example tool-call trace from the agent._
 
 ## 10. Tests and demo
 
