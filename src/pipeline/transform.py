@@ -17,7 +17,12 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
-from src.pipeline.features import CHURN_BINARY_FEATURES, CHURN_NUMERIC_FEATURES, RFM_COLUMNS
+from src.pipeline.features import (
+    CHURN_BINARY_FEATURES,
+    CHURN_NUMERIC_FEATURES,
+    HORIZON_DAYS,
+    RFM_COLUMNS,
+)
 
 
 def log_then_scale() -> Pipeline:
@@ -46,14 +51,17 @@ def make_churn_preprocessor() -> ColumnTransformer:
 
 
 def temporal_split(
-    dataset: pd.DataFrame, test_cutoff: str | pd.Timestamp
+    dataset: pd.DataFrame, test_cutoff: str | pd.Timestamp, horizon_days: int = HORIZON_DAYS
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Train on snapshots before `test_cutoff` and test on the `test_cutoff` snapshot.
+    """Train on earlier snapshots and test on the `test_cutoff` snapshot.
 
     This copies real use: the model learns from the past and is judged on a later period.
+    A training snapshot is used only if its whole label window ends by the test cutoff,
+    so no information from the test period leaks into training.
     """
     test_cutoff = pd.Timestamp(test_cutoff)
-    train = dataset[dataset["cutoff"] < test_cutoff]
+    label_end = dataset["cutoff"] + pd.Timedelta(days=horizon_days)
+    train = dataset[label_end <= test_cutoff]
     test = dataset[dataset["cutoff"] == test_cutoff]
     if train.empty or test.empty:
         raise ValueError(

@@ -199,12 +199,13 @@ def test_churn_preprocessor_keeps_binary_flag(clean):
 
 
 def test_temporal_split(clean):
-    dataset = build_churn_dataset(clean, ["2011-01-15", "2011-02-15"])
-    train, test = temporal_split(dataset, "2011-02-15")
-    assert (train["cutoff"] < pd.Timestamp("2011-02-15")).all()
+    dataset = build_churn_dataset(clean, ["2011-01-15", "2011-02-15"], horizon_days=30)
+    train, test = temporal_split(dataset, "2011-02-15", horizon_days=30)
+    assert (train["cutoff"] == pd.Timestamp("2011-01-15")).all()
     assert (test["cutoff"] == pd.Timestamp("2011-02-15")).all()
+    # With a 90-day label window, the January labels overlap the test period: not allowed.
     with pytest.raises(ValueError):
-        temporal_split(dataset, "2011-01-15")
+        temporal_split(dataset, "2011-02-15", horizon_days=90)
 
 
 # --- end to end ----------------------------------------------------------------------------

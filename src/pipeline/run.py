@@ -20,6 +20,8 @@ import logging
 from collections.abc import Iterable
 from pathlib import Path
 
+import pandas as pd
+
 from src.config import get_settings
 from src.pipeline.clean import clean_transactions
 from src.pipeline.features import build_churn_dataset, build_rfm, monthly_sales
@@ -27,8 +29,11 @@ from src.pipeline.ingest import find_raw_file, load_raw
 
 logger = logging.getLogger(__name__)
 
-# Quarterly cutoffs whose 90-day label window ends before the data does (9 Dec 2011).
-DEFAULT_CUTOFFS = ("2010-12-01", "2011-03-01", "2011-06-01", "2011-09-01")
+# Monthly cutoffs from Dec 2010 (one year of history) to Sep 2011 (the last one whose
+# 90-day label window ends before the data does, on 9 Dec 2011).
+DEFAULT_CUTOFFS = tuple(
+    f"{d:%Y-%m-%d}" for d in pd.date_range("2010-12-01", "2011-09-01", freq="MS")
+)
 
 
 def run_pipeline(

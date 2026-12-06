@@ -7,6 +7,8 @@ requires-python = ">=3.11,<3.12"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# SHAP calls matplotlib functions that will be renamed; harmless for us.
+filterwarnings = ["ignore::PendingDeprecationWarning:shap.*"]
 
 [tool.ruff]
 line-length = 100

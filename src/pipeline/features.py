@@ -25,7 +25,6 @@ CHURN_NUMERIC_FEATURES = [
     "recency_days",
     "frequency",
     "monetary",
-    "avg_order_value",
     "n_products",
     "tenure_days",
     "days_between_orders",
@@ -33,6 +32,9 @@ CHURN_NUMERIC_FEATURES = [
     "revenue_last_90d",
 ]
 CHURN_BINARY_FEATURES = ["is_uk"]
+# Average order value is left out on purpose: it equals monetary / frequency, so after the
+# log transform it is an exact combination of two other features and makes the linear
+# model's coefficients (and their SHAP values) unstable.
 CHURN_FEATURES = CHURN_NUMERIC_FEATURES + CHURN_BINARY_FEATURES
 
 
@@ -99,7 +101,6 @@ def build_churn_features(
     features["recency_days"] = (cutoff - last_order).dt.days
     features["frequency"] = orders
     features["monetary"] = by_customer["revenue"].sum()
-    features["avg_order_value"] = features["monetary"] / features["frequency"]
     features["n_products"] = by_customer["stock_code"].nunique()
     first_ever = history.groupby("customer_id")["invoice_date"].min().reindex(customers)
     features["tenure_days"] = (cutoff - first_ever).dt.days

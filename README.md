@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 3 of 10 (data pipeline). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 4 of 10 (model training). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -56,6 +56,8 @@ AIGW201/
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
 │   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
+│   ├── models/            # segmentation, churn, forecast + save/load (Step 4)
+│   ├── viz.py             # shared chart style for report figures
 │   ├── tools/             # functions the LLM can call (Step 5)
 │   └── agent/             # LangGraph agent + memory (Step 7)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
@@ -93,7 +95,7 @@ If PowerShell blocks `Activate.ps1`, run once: `Set-ExecutionPolicy -Scope Curre
 | Notebook | Purpose | Kaggle settings |
 |---|---|---|
 | `01_eda.ipynb` | Data quality, sales, customers, churn and forecast checks; saves report figures | Input: Online Retail II UCI; CPU; internet off |
-| `02_train_models.ipynb` | _TODO (Step 4)_ | |
+| `02_train_models.ipynb` | Clones this repo, runs the pipeline, trains and evaluates the 3 models, saves `.joblib` files, metrics and figures (`aigw201_outputs.zip`) | Input: Online Retail II UCI; CPU; **internet on**; secret `GITHUB_TOKEN` attached |
 | `03_ollama_server.ipynb` | _TODO (Step 6)_ | GPU; internet on |
 
 To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Import Notebook** and upload the `.ipynb` file. Add the dataset with **Add Input**, then **Run All**. Outputs (figures, JSON) appear under `/kaggle/working`, where you can download them.
@@ -118,7 +120,7 @@ python -m src.pipeline.run --input data/raw/online_retail_II.csv --output data/p
 |---|---|---|
 | 1. Ingestion | `ingest.py` | Reads the CSV or Excel file, maps every known column name to snake_case, and sets types (codes as text, dates as datetime, nullable customer ID). |
 | 2. Cleaning | `clean.py` | In order: drop exact duplicates; remove cancellations **and the purchase each one reverses** (same customer, product and quantity, latest earlier purchase); drop bad-debt adjustments; drop non-product codes (postage, fees); drop quantity or price <= 0. Then give each stock code one description (fills gaps), use plain country names (EIRE -> Ireland), and add `revenue`. Every step's row count goes into `cleaning_report.json`. |
-| 3. Features | `features.py` | **RFM** per customer for segmentation. **Churn snapshots**: at each cutoff date, 10 features from the 365 days before it (recency, frequency, spend, order value, products, tenure, gap between orders, last-90-day activity, UK flag) plus the label "no purchase in the next 90 days". **Monthly sales** with empty months filled and the partial last month flagged. |
+| 3. Features | `features.py` | **RFM** per customer for segmentation. **Churn snapshots**: at each cutoff date, 9 features from the 365 days before it (recency, frequency, spend, products, tenure, gap between orders, last-90-day orders and spend, UK flag) plus the label "no purchase in the next 90 days". **Monthly sales** with empty months filled and the partial last month flagged. |
 | 4. Transformation | `transform.py` | `log1p` and `StandardScaler` for skewed numeric features (inside the saved model pipeline), plus a **time-based split**: train on earlier cutoffs, test on the latest one. |
 
 Outputs in `data/processed/`: `transactions.parquet`, `rfm.parquet`, `churn.parquet`, `monthly.parquet`, `cleaning_report.json`.
@@ -127,15 +129,17 @@ Large wholesale orders are real purchases, so they are kept; the log transform h
 
 ## 8. ML models and results
 
-_TODO (Step 4):_
+Code: `src/models/`, trained in `notebooks/02_train_models.ipynb` (on Kaggle).
 
-| Task | Models | Metric(s) |
+| Task | Models | How it is evaluated |
 |---|---|---|
-| Customer segmentation | RFM + KMeans | silhouette score |
-| Churn classification | Logistic Regression vs Random Forest vs XGBoost (GridSearchCV) | F1, ROC-AUC, confusion matrix, SHAP |
-| Next-month revenue forecast (stretch) | _TBD_ | MAE, RMSE |
+| Customer segmentation | RFM, then `log1p` + `StandardScaler`, then KMeans; k from 2 to 8 compared with the elbow method and silhouette score, best silhouette in 3 to 6 chosen; clusters named from their centres (Champions, At-risk, Hibernating, ...) | Silhouette score, segment profiles |
+| Churn classification | Logistic Regression vs Random Forest vs XGBoost, each tuned with `GridSearchCV` (5-fold `GroupKFold` by customer, scored by ROC-AUC) | Trained on monthly snapshots Dec 2010 to Jun 2011, tested on the unseen 1 Sep 2011 snapshot: accuracy, precision, recall, F1, ROC-AUC, confusion matrix; SHAP for explanations |
+| Revenue forecast (stretch) | Poisson regression on daily revenue with calendar features (trend, weekday, month, Christmas break), added up per month | Backtest on Sep, Oct and Nov 2011 vs the "same month last year" baseline (MAPE) |
 
-Trained model download link: _TODO_
+Saved files in `models/`: `segmentation.joblib`, `churn_model.joblib`, `forecast_model.joblib` (each a dict with the fitted scikit-learn pipeline and its metadata) and `metrics.json`.
+
+_TODO: results table from the Kaggle run, and the model download link._
 
 ## 9. Function calling (tools)
 
