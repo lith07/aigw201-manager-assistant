@@ -1,0 +1,7 @@
+# Extra tools for development: tests, linting, running notebooks locally in VS Code.
+# Install with:  pip install -r requirements-dev.txt   (this also installs requirements.txt)
+-r requirements.txt
+
+pytest==9.2.0
+ruff==0.17.6
+ipykernel==7.4.0

@@ -1,0 +1,30 @@
+# Runtime dependencies for the laptop app: Streamlit UI + LangGraph agent + ML tools.
+# Python 3.11.  Install with:  pip install -r requirements.txt
+#
+# IMPORTANT: the "Data & ML" versions must be the SAME in the Kaggle training notebooks.
+# A .joblib model saved with one scikit-learn/xgboost version may not load in another.
+
+# --- Data & ML ---
+pandas==2.3.3
+numpy==2.4.6
+scikit-learn==1.9.1
+xgboost==3.2.0
+shap==0.51.0
+joblib==1.6.0
+openpyxl==3.1.5
+pyarrow==26.0.1
+
+# --- Charts ---
+matplotlib==3.11.2
+seaborn==0.13.2
+plotly==7.2.0
+
+# --- LLM agent (talks to Ollama over HTTP) ---
+langchain-core==1.9.1
+langchain-ollama==1.2.0
+langgraph==1.2.25
+langgraph-checkpoint-sqlite==3.1.3
+
+# --- Web UI and config ---
+streamlit==1.68.0
+python-dotenv==1.2.4
