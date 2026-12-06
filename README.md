@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 2 of 10 (EDA notebook). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 3 of 10 (data pipeline). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -107,7 +107,23 @@ _TODO (Steps 6 and 8):_
 
 ## 7. Data pipeline
 
-_TODO (Step 3):_ ingestion, cleaning (cancellations, missing Customer ID, outliers), feature engineering (RFM, churn label), scaling.
+Code: `src/pipeline/`. Run it with:
+
+```powershell
+python -m src.pipeline.run                     # finds the raw file in data/raw/
+python -m src.pipeline.run --input data/raw/online_retail_II.csv --output data/processed
+```
+
+| Stage | Module | What it does |
+|---|---|---|
+| 1. Ingestion | `ingest.py` | Reads the CSV or Excel file, maps every known column name to snake_case, and sets types (codes as text, dates as datetime, nullable customer ID). |
+| 2. Cleaning | `clean.py` | In order: drop exact duplicates; remove cancellations **and the purchase each one reverses** (same customer, product and quantity, latest earlier purchase); drop bad-debt adjustments; drop non-product codes (postage, fees); drop quantity or price <= 0. Then give each stock code one description (fills gaps), use plain country names (EIRE -> Ireland), and add `revenue`. Every step's row count goes into `cleaning_report.json`. |
+| 3. Features | `features.py` | **RFM** per customer for segmentation. **Churn snapshots**: at each cutoff date, 10 features from the 365 days before it (recency, frequency, spend, order value, products, tenure, gap between orders, last-90-day activity, UK flag) plus the label "no purchase in the next 90 days". **Monthly sales** with empty months filled and the partial last month flagged. |
+| 4. Transformation | `transform.py` | `log1p` and `StandardScaler` for skewed numeric features (inside the saved model pipeline), plus a **time-based split**: train on earlier cutoffs, test on the latest one. |
+
+Outputs in `data/processed/`: `transactions.parquet`, `rfm.parquet`, `churn.parquet`, `monthly.parquet`, `cleaning_report.json`.
+
+Large wholesale orders are real purchases, so they are kept; the log transform handles their skew. Rows without a Customer ID stay in sales totals but are left out of customer features.
 
 ## 8. ML models and results
 

@@ -16,3 +16,7 @@ extend-exclude = ["notebooks"]
 [tool.ruff.lint]
 # E/F: errors, I: import order, B: likely bugs, UP: modern Python syntax
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# The hand-made test rows are kept as an aligned table for readability.
+"tests/conftest.py" = ["E501"]
