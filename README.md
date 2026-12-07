@@ -186,7 +186,7 @@ Code: `src/tools/`. Each tool is a plain Python function, wrapped as a LangChain
 |---|---|---|---|
 | `sales_summary` | Data analysis | Revenue, orders, customers, units and average order value for a period, compared with the previous period and the same period last year | `period`, `country` |
 | `sales_trend` | Data analysis | Revenue and orders per month, week or day, with the highest and lowest point | `period`, `country`, `granularity` |
-| `top_performers` | Data analysis | Top products, countries or customers | `category`, `period`, `n`, `country`, `metric` |
+| `top_performers` | Data analysis + ML | Top products, countries or customers (customers come with their segment and churn risk) | `category`, `period`, `n`, `country`, `metric` |
 | `customer_segments` | ML (KMeans) | Overview of the segments with suggested actions, the segment of given customers, or one segment's top customers | `customer_ids`, `segment` |
 | `churn_risk` | ML (XGBoost + SHAP) | Churn probability and the main reasons for given customers, or the customers most worth saving | `customer_ids`, `segment`, `top_n`, `rank_by` |
 | `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2 months, with a likely range, vs last year | `months` |
@@ -195,8 +195,8 @@ How the tools are designed for a small (7B) model:
 
 - **Periods in plain words:** `last_month`, `this_year`, `2011-Q3`, `Nov 2011`, `2011-09-01 to 2011-11-30`, and more. Relative words count back from 9 Dec 2011, the last day in the data. A partial period is flagged and compared like for like (1-9 Dec 2011 vs 1-9 Nov 2011).
 - **Small answers:** each tool returns a compact JSON dict (under about 2,000 characters), with notes that stop the model from over-reading the numbers (for example, guest orders have no customer ID).
-- **Errors the model can fix:** an unknown country, segment or period comes back as `{"error": "..."}` with a hint such as "Did you mean: Germany?". The chat does not crash.
-- **Chaining:** `top_performers` returns `customer_id` values that `churn_risk` and `customer_segments` accept. Example: "Who were our top 5 customers this year, and are any of them likely to leave?" calls `top_performers(category="customer", period="this_year")`, then `churn_risk(customer_ids=[...])`.
+- **Errors the model can fix:** an unknown country, segment or period comes back as `{"error": "..."}` with a hint such as "Did you mean: Germany?". Customer IDs that do not exist (usually made up by the model) and arguments a tool does not have are errors too, never silently ignored. The chat does not crash.
+- **Linked results instead of fragile chains:** customer lists from `top_performers` carry each customer's segment and churn risk from the ML models, so "Who were our top 3 customers, and are any of them likely to leave?" needs one call. The live evaluation showed why: the 7B model often asked for `top_performers` and `churn_risk` in the same step, before it had the IDs, and `churn_risk` got made-up ones. Chaining still works when the model needs more, for example `churn_risk(customer_ids=[...])` for the reasons behind a risk.
 - **Business-friendly ML output:** churn lists rank predicted churners by value at risk (probability x last-12-month spend), and every customer comes with the 2 features that raise their risk most (SHAP), in plain words.
 - Data and models load once (`src/tools/store.py`); the first call takes a few seconds.
 
@@ -211,9 +211,48 @@ START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool
 - **Memory:** LangGraph's `SqliteSaver` stores each conversation (thread) in `data/memory.sqlite`, so follow-up questions work and a conversation survives a restart. Before each LLM call, the history is trimmed to the latest turns that fit the context window; the current question and its tool results are always kept.
 - **Safety nets:** a failing tool returns an error message to the LLM instead of crashing; a question that needs more than about 5 rounds of tool calls stops with a polite message.
 - **Try it in the terminal:** `python -m src.agent` (tool calls are printed before each answer).
-- **Evaluation:** `python -m src.agent.evaluate` asks 14 fixed manager questions (11 conversations, including follow-ups and a typo) to the live model and checks the tools, the arguments and the facts in the answers. Results go to `report/agent_eval.md`.
+- **Evaluation:** `python -m src.agent.evaluate` asks 17 fixed manager questions (13 conversations, including follow-ups, a typo, greetings and memory) to the live model. Results go to `report/agent_eval.md`.
 
-_TODO (Step 7, live run): evaluation results and an example tool-call trace._
+### Agent evaluation (live, qwen2.5:7b on the Kaggle T4)
+
+Each answer gets four automatic checks:
+
+- **Tools:** the right tool(s) were called, or none for a greeting or a general question.
+- **Arguments:** they mean the right thing ("last_month" and "2011-11" both count as Nov 2011; "UK" counts as United Kingdom).
+- **Fact:** the answer contains the key fact from the tool, for example "1.44" or "1,439" for £1,439,149.
+- **Grounded:** every number in the answer appears in a tool result of that conversation, allowing for rounding ("£1.44M" matches 1,439,148.89). This check catches invented figures. A correct calculation, such as a difference, would also be flagged, so every flagged answer was read by hand.
+
+| Run | Questions | Right tools | Right arguments | Fact in answer | Every number from a tool | Median time |
+|---|---|---|---|---|---|---|
+| 1. First version (`report/agent_eval_v1.md`) | 14 | 13/14 | 13/14 | 14/14 | 10/14 | 8.9s |
+| 2. Prompt and tool fixes (`report/agent_eval_v2.md`) | 17 | 17/17 | 15/17 | 17/17 | 16/17 | 9.0s |
+| 3. Final (`report/agent_eval.md`) | 17 | 17/17 | 17/17 | 17/17 | 16/17 | 8.7s |
+
+What each run taught us:
+
+1. **Run 1 looked good on tool choice but invented numbers.** The checks only covered tools, arguments and facts at first, so 13/14 looked fine. Reading the answers showed four answers with made-up figures. The worst: "Hi, I'm Lan and I manage the UK market" got a full UK report with invented products and totals, and the top-customers question said customer 14646 had a 22% churn risk without calling `churn_risk` (the churn model gives 0.6%). Others added up a revenue share wrongly (11.4% instead of 6.3%) and filled in a last-year figure the tool had not returned. Fixes:
+   - the "grounded" check, which also rescored run 1 (by re-running its recorded tool calls, since the tools are deterministic);
+   - prompt rules: never fill in a figure the tool did not return, do not do your own sums, greetings get no figures, and a worked chaining example;
+   - tools that return the figures the model was tempted to make up: the full last-year comparison and the combined share of a top-N list;
+   - examples in the prompt that use no real figures, so the model cannot copy an answer from them.
+2. **Run 2 fixed the invented reports but showed a chaining problem.** The 3 questions added after run 1 (marked * in the report) use new wording, to check that the fixes were not tuned to the first questions. The model asked for two tools in the same step, so the second one got made-up customer IDs (12345, 67890, ...). Forcing one tool call per step was tried next, but the model then forgot to make the second call (3 more failures), so that idea was dropped. Fixes: customer lists now include segment and churn risk, made-up IDs return an error with a hint, and a tool argument that does not exist is an error. The expected tools for those questions changed to match: one `top_performers` call now answers them.
+3. **Final run:** all tools and arguments are right, and no answer invents a figure. Reading all 17 answers by hand found two small slips that the checks cannot fully catch. The average order value £460.48 was written as £460.50 (the one flagged number), and one answer said "below 1%" for a list that includes 1.2%. A 7B model at temperature 0 is reliable at choosing tools, but small rounding and wording slips remain. The UI therefore shows the tool results next to each answer (Step 8).
+4. **The prompt is fragile, so it stays as tested.** The run before the final one, with almost the same prompt, gave the same scores. After the final run, a tidier chaining example in prompt rule 3 was tried. It made two answers worse (15/17 right tools): the segments question was answered without a tool. So the prompt stays exactly as in the final run, and any later prompt change must pass this evaluation again.
+
+Example trace from the final run (conversation 13; `python -m src.agent` prints the same in the terminal). The model first guesses an argument that `churn_risk` does not have, reads the error, and switches to the tool that answers the question:
+
+```
+Manager: Are any of our top 5 UK customers this year likely to stop buying?
+  [tool] churn_risk({"customer_ids": [], "rank_by": "probability", "country": "United Kingdom",
+                     "period": "this_year", "top_n": 5})
+         -> Error: country: Extra inputs are not permitted, period: Extra inputs are not permitted
+  [tool] top_performers({"category": "customer", "country": "United Kingdom", "n": 5, "period": "this_year"})
+         -> 18102 Champions churn 0.009 low | 17450 Champions 0.012 low | 17511 Champions 0.008 low | ...
+Assistant: Based on the data, none of the top 5 UK customers this year are predicted to stop buying.
+           Customer 18102 (Champions segment, churn probability 0.9%), Customer 17450 (1.2%), ...
+```
+
+Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." gets a short greeting with no figures. "What were sales in my market last quarter?" calls `sales_summary(country="United Kingdom", period="2011-Q3")`, which gives £2.01M. "What's my name?" is answered "Lan" from memory, with no tool call.
 
 ## 10. Tests and demo
 

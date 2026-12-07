@@ -5,6 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from src.tools.common import ToolInputError, money, pct, pct_change
+from src.tools.customers import model_view
 from src.tools.periods import Period
 from src.tools.store import DataStore
 
@@ -29,13 +30,13 @@ def _compare(store: DataStore, current: dict, other: Period, country: str | None
     if other.start < store.data_start:
         return "not available: the data starts on " + f"{store.data_start:%Y-%m-%d}"
     totals = _totals(store.select(other, country))
-    return {
-        "period": other.describe(),
-        "revenue_gbp": totals["revenue_gbp"],
-        "orders": totals["orders"],
-        "revenue_change_pct": pct_change(current["revenue_gbp"], totals["revenue_gbp"]),
-        "orders_change_pct": pct_change(current["orders"], totals["orders"]),
+    # Every figure of the current period has its counterpart here, so the LLM never has to
+    # fill a gap in a comparison table itself (the first live evaluation caught it doing so).
+    changes = {
+        key.removesuffix("_gbp") + "_change_pct": pct_change(current[key], value)
+        for key, value in totals.items()
     }
+    return {"period": other.describe(), **totals, **changes}
 
 
 def sales_summary(store: DataStore, period: str = "last_month", country: str = "") -> dict:
@@ -175,6 +176,8 @@ def top_performers(
         for column, value in row.items():
             item[column] = money(value) if column == "revenue_gbp" else _plain(value)
         item["share_of_revenue_pct"] = pct(row["revenue_gbp"], total)
+        if category == "customer":
+            item |= model_view(store, int(key))
         items.append(item)
 
     result = {
@@ -184,12 +187,15 @@ def top_performers(
         "country": where or "All countries",
         "total_revenue_gbp": money(total),
         "items": items,
+        # The combined share, so the LLM does not have to add up the shares itself.
+        "listed_share_of_revenue_pct": pct(top["revenue_gbp"].sum(), total),
     }
     if category == "customer":
         result["notes"] = (
             f"Orders without a customer ID ({pct(total - known['revenue'].sum(), total)}% "
-            "of revenue) are left out. customer_id values can be passed to churn_risk "
-            "or customer_segments."
+            "of revenue) are left out. segment and churn risk (no purchase in the next 90 "
+            "days; probability 0.5 (50%) or more = predicted to churn) come from the ML models; "
+            "churn_risk(customer_ids=[...]) gives the reasons."
         )
     if category == "product" and metric == "revenue":
         result["notes"] = "Large wholesale orders are included; use metric=units for volume."

@@ -82,6 +82,25 @@ def test_memory_survives_a_restart(tmp_path):
     assert [m.content for m in llm.seen[0] if isinstance(m, HumanMessage)] == ["Hello"]
 
 
+def test_calls_in_one_reply_all_run_and_a_failed_one_can_be_retried():
+    """The model may ask for two tools at once. If the second one fails (e.g. made-up
+    arguments), its error goes back to the model, which calls it again with better ones."""
+    both_at_once = AIMessage(
+        "",
+        tool_calls=[
+            {"name": "sales_summary", "args": {"period": "last_month"}, "id": "call_1"},
+            {"name": "sales_summary", "args": {"period": "next month"}, "id": "call_2"},
+        ],
+    )
+    agent, llm = make_agent(
+        [both_at_once, tool_call("2011-10", "call_3"), AIMessage("Up 34% on October.")]
+    )
+    turn = ask(agent, "Compare last month with the month before")
+    assert [s.args["period"] for s in turn.steps] == ["last_month", "next month", "2011-10"]
+    assert "error" in turn.steps[1].result
+    assert len(llm.seen) == 3 and turn.answer == "Up 34% on October."
+
+
 def test_tool_errors_go_back_to_the_llm():
     agent, llm = make_agent([tool_call("next month"), AIMessage("I can forecast that instead.")])
     turn = ask(agent, "Sales next month?")

@@ -136,6 +136,21 @@ def _risk(probability: float) -> str:
     return next(band for floor, band in RISK_BANDS if probability >= floor)
 
 
+def model_view(store: DataStore, customer_id: int) -> dict:
+    """A customer's segment and churn risk, added to top_performers' customer lists.
+
+    The live evaluation showed the 7B model asking for top_performers and churn_risk in the
+    same step, before it had the customer IDs, so churn_risk got made-up IDs. With these
+    fields one call answers "our top customers: are any of them likely to leave?"."""
+    view = {"segment": store.customers.at[customer_id, "segment"]}
+    if customer_id in store.churn_scores.index:
+        probability = float(store.churn_scores.at[customer_id, "churn_probability"])
+        view |= {"churn_probability": round(probability, 3), "churn_risk": _risk(probability)}
+    else:
+        view["churn_risk"] = "not scored: no order in the last 12 months"
+    return view
+
+
 def _reasons(drivers: pd.Series, features: pd.Series) -> dict:
     """The features that push this customer's risk up the most, and the one that lowers it most."""
 
@@ -175,9 +190,9 @@ def churn_risk(
         "share_predicted_to_churn_pct": pct(
             (scores["churn_probability"] >= 0.5).sum(), len(scores)
         ),
-        "how_to_read": "Probability >= 0.5 means predicted to churn. The model catches most "
-        "real churners but also flags some who stay, so treat the list as customers worth "
-        "contacting, not certain losses.",
+        "how_to_read": "Probability 0.5 (50%) or more means predicted to churn. The model "
+        "catches most real churners but also flags some who stay, so treat the list as "
+        "customers worth contacting, not certain losses.",
     }
     not_scored_note = (
         "Only customers who bought in the last 12 months are scored; older customers have "

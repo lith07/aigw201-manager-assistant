@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Literal
 
 from langchain_core.tools import BaseTool, StructuredTool
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.tools.common import ToolInputError
 from src.tools.customers import churn_risk, customer_segments
@@ -31,15 +31,24 @@ SEGMENT = (
     "Segment name: Champions, At-risk big spenders, Promising newcomers or Hibernating. "
     "Empty = all segments."
 )
-CUSTOMER_IDS = "Customer IDs (5-digit numbers such as 12346), e.g. from top_performers."
+CUSTOMER_IDS = (
+    "Customer IDs copied from a tool result (e.g. top_performers) or from the question. "
+    "Never make them up."
+)
 
 
-class SalesSummaryArgs(BaseModel):
+class _Args(BaseModel):
+    # An argument the tool does not have is an error the model sees, not silently dropped:
+    # churn_risk(country="United Kingdom") once returned all countries without saying so.
+    model_config = ConfigDict(extra="forbid")
+
+
+class SalesSummaryArgs(_Args):
     period: str = Field("last_month", description=PERIOD)
     country: str = Field("", description=COUNTRY)
 
 
-class SalesTrendArgs(BaseModel):
+class SalesTrendArgs(_Args):
     period: str = Field("last_12_months", description=PERIOD)
     country: str = Field("", description=COUNTRY)
     granularity: Literal["month", "week", "day"] = Field(
@@ -47,7 +56,7 @@ class SalesTrendArgs(BaseModel):
     )
 
 
-class TopPerformersArgs(BaseModel):
+class TopPerformersArgs(_Args):
     category: Literal["product", "country", "customer"] = Field(
         "product", description="What to rank."
     )
@@ -59,7 +68,7 @@ class TopPerformersArgs(BaseModel):
     )
 
 
-class _CustomerIdsMixin(BaseModel):
+class _CustomerIdsMixin(_Args):
     customer_ids: list[int] = Field(default_factory=list, description=CUSTOMER_IDS)
 
     @field_validator("customer_ids", mode="before")
@@ -90,7 +99,7 @@ class ChurnRiskArgs(_CustomerIdsMixin):
     )
 
 
-class RevenueForecastArgs(BaseModel):
+class RevenueForecastArgs(_Args):
     months: int = Field(2, ge=1, le=3, description="Months to forecast, starting this month.")
 
 
@@ -130,8 +139,9 @@ ALL_TOOLS: list[BaseTool] = [
         TopPerformersArgs,
         "Ranks the top products, countries or customers by revenue (products also by units "
         "sold) in a period. Use for: 'top 5 countries by revenue', 'best-selling products in "
-        "November', 'our biggest customers this year'. Customer results include customer_id, "
-        "which you can pass to churn_risk or customer_segments.",
+        "November', 'our biggest customers this year'. Customer results also give each "
+        "customer's segment and churn risk from the ML models, so 'are any of our top "
+        "customers likely to leave?' or 'which segment are they in?' needs only this tool.",
     ),
     _tool(
         customer_segments,
@@ -149,7 +159,8 @@ ALL_TOOLS: list[BaseTool] = [
         "ML churn model, with the main reasons for each customer (SHAP). customer_ids: risk "
         "for those customers. Otherwise: the customers most at risk, optionally in one "
         "segment. Use for: 'Which customers might we lose?', 'Is customer 12347 at risk?', "
-        "'Which Champions are at risk?'.",
+        "'Which Champions are at risk?'. For the risk of the top customers by revenue, use "
+        "top_performers(category='customer'), which includes it.",
     ),
     _tool(
         revenue_forecast,

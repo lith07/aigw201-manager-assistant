@@ -133,7 +133,15 @@ class DataStore:
         if len(ids) > 50:
             raise ToolInputError("Ask about at most 50 customers at a time.")
         known = [i for i in dict.fromkeys(ids) if i in self.customers.index]
-        return known, [i for i in dict.fromkeys(ids) if i not in self.customers.index]
+        unknown = [i for i in dict.fromkeys(ids) if i not in self.customers.index]
+        if not known:
+            # Usually IDs the model made up before it had a tool result: tell it where to
+            # find real ones, so it can call again with them.
+            raise ToolInputError(
+                f"None of these customer IDs exist: {unknown}. Use the customer_id values "
+                "from a tool result, for example top_performers(category='customer')."
+            )
+        return known, unknown
 
 
 @lru_cache(maxsize=1)

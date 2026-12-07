@@ -1,9 +1,12 @@
 """Evaluate the agent on fixed manager questions against the live LLM (Task 3 evidence).
 
-For every question it checks three things:
-  tools   the agent called the right tool(s), or no tool when none is needed
-  args    the tool arguments mean the right thing (e.g. "last_month" or "2011-11" = Nov 2011)
-  answer  the answer contains the fact from the tool result (e.g. "1.44" for £1.44M)
+For every question it checks four things:
+  tools     the agent called the right tool(s), or no tool when none is needed
+  args      the tool arguments mean the right thing (e.g. "last_month" or "2011-11" = Nov 2011)
+  answer    the answer contains the fact from the tool result (e.g. "1.44" for £1.44M)
+  grounded  every number in the answer can be found in a tool result of the conversation
+            (catches invented figures; a correct calculation such as a difference is also
+            flagged, so flagged answers are read by hand)
 
     python -m src.agent.evaluate          # needs the Kaggle Ollama server (Step 6)
 
@@ -13,9 +16,11 @@ Results: report/agent_eval.json and report/agent_eval.md.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import pandas as pd
 from langgraph.checkpoint.memory import InMemorySaver
@@ -32,12 +37,33 @@ def period_is(start: str, end: str) -> ArgCheck:
     """The period argument covers exactly these dates, however it is written."""
 
     def check(args: dict) -> bool:
-        store = get_store()
         try:
-            period = store.period(args.get("period", "all"))
+            period = get_store().period(args.get("period", "all"))
         except ToolInputError:
             return False
         return (period.start, period.end) == (pd.Timestamp(start), pd.Timestamp(end))
+
+    return check
+
+
+def country_is(name: str) -> ArgCheck:
+    """The country argument means this country ("UK", "Germny" and "Germany" all count)."""
+
+    def check(args: dict) -> bool:
+        try:
+            return get_store().country(args.get("country", "")) == name
+        except ToolInputError:
+            return False
+
+    return check
+
+
+def ids_include(*ids: int) -> ArgCheck:
+    """customer_ids contains these customers (it may be sent as a list or as text)."""
+
+    def check(args: dict) -> bool:
+        sent = {int(n) for n in re.findall(r"\d+", str(args.get("customer_ids", "")))}
+        return set(ids) <= sent
 
     return check
 
@@ -60,6 +86,7 @@ class Question:
     arg_checks: dict[str, ArgCheck] = field(default_factory=dict)  # tool name -> check
     answer_has: list[str] = field(default_factory=list)  # any of these must be in the answer
     tools_optional: bool = False  # True: reusing earlier results without a tool is also fine
+    new: bool = False  # written after the first run, to check that the fixes generalise
 
 
 NOV_2011 = period_is("2011-11-01", "2011-11-30")
@@ -92,9 +119,11 @@ CONVERSATIONS: list[list[Question]] = [
                  ["customer_segments"], answer_has=["Champions"]),
     ],
     [
+        # top_performers' customer lists carry each customer's churn risk and segment, so
+        # one call answers both parts (a churn_risk call for the reasons is also fine).
         Question("Who were our top 3 customers this year, and are any of them likely to stop "
-                 "buying?", ["top_performers", "churn_risk"],
-                 {"top_performers": has(category="customer")}, ["14646"]),
+                 "buying?", ["top_performers"],
+                 {"top_performers": both(has(category="customer"), YEAR_2011)}, ["14646"]),
     ],
     [
         Question("Which of our Champions are most at risk of leaving?", ["churn_risk"],
@@ -107,21 +136,94 @@ CONVERSATIONS: list[list[Question]] = [
     [
         Question("Hi, I'm Lan and I manage the UK market.", []),
         Question("What were sales in my market last quarter?", ["sales_summary"],
-                 {"sales_summary": both(has(country="United Kingdom"),
+                 {"sales_summary": both(country_is("United Kingdom"),
                                         period_is("2011-07-01", "2011-09-30"))}),
         Question("What's my name?", [], answer_has=["Lan"]),
     ],
     [
         Question("How did Germny do in 2011?", ["sales_summary"],
-                 {"sales_summary": has(country="Germany")}, ["Germany"]),
+                 {"sales_summary": country_is("Germany")}, ["Germany"]),
     ],
     [
         Question("In one sentence, what does customer churn mean?", []),
     ],
+    [
+        Question("Good morning! I'm Minh, the new sales director.", [], new=True),
+        Question("Which 5 customers spent the most in 2010, and which segment is each of them "
+                 "in?", ["top_performers"],
+                 {"top_performers": both(has(category="customer"),
+                                         period_is("2010-01-01", "2010-12-31"))},
+                 ["Champions"], new=True),
+    ],
+    [
+        Question("Are any of our top 5 UK customers this year likely to stop buying?",
+                 ["top_performers"],
+                 {"top_performers": both(has(category="customer"),
+                                         country_is("United Kingdom"), YEAR_2011)},
+                 new=True),
+    ],
 ]  # fmt: skip
 
 
-def score(question: Question, turn: Turn) -> dict:
+# --- grounding: is every number in the answer found in a tool result? ----------------------
+
+NUMBER = re.compile(
+    r"(?<![\w.,])(£?)(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?\s?(%|[KkMm]\b|million\b|thousand\b)?"
+)
+SCALE = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6}
+PROMPT_FACTS = [90]  # the churn window, "the next 90 days", is defined in the system prompt
+
+
+def answer_figures(text: str) -> list[tuple[str, float, float]]:
+    """(as written, value, tolerance) for each figure in an answer. The tolerance is one unit
+    of the last digit shown, so "£1.44M" matches 1,439,148.89 and so does "£1.4M".
+    Small whole numbers (counts such as "top 5", days of the month) and years are skipped."""
+    figures = []
+    for match in NUMBER.finditer(text):
+        pound, whole, decimals, unit = match.groups()
+        value = float(whole.replace(",", "") + (decimals or ""))
+        plain = not (pound or decimals or unit or "," in whole)
+        if plain and (value < 32 or 1990 <= value <= 2030):
+            continue
+        scale = SCALE.get((unit or "").lower(), 1.0)
+        places = len(decimals) - 1 if decimals else 0
+        figures.append((match.group().strip(), value * scale, 10.0**-places * scale))
+    return figures
+
+
+def evidence_numbers(evidence: list[Any]) -> list[float]:
+    """Every number in the tool results (and in the numbers' text, e.g. 'ROC-AUC 0.77')."""
+    found: list[float] = []
+
+    def walk(item: Any) -> None:
+        if isinstance(item, bool):
+            return
+        if isinstance(item, int | float):
+            found.append(abs(float(item)))
+        elif isinstance(item, str):
+            found.extend(float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", item))
+        elif isinstance(item, dict):
+            for value in item.values():
+                walk(value)
+        elif isinstance(item, list | tuple):
+            for value in item:
+                walk(value)
+
+    walk(evidence)
+    return found + [100 * n for n in found if n <= 1]  # probability 0.535 written as 53.5%
+
+
+def unsupported_figures(answer: str, evidence: list[Any]) -> list[str]:
+    numbers = evidence_numbers(evidence)
+    return [
+        text
+        for text, value, tolerance in answer_figures(answer)
+        if not any(abs(n - value) <= tolerance + 1e-9 for n in numbers)
+    ]
+
+
+def score(question: Question, turn: Turn, evidence: list[Any]) -> dict:
+    """evidence: the tool results and questions of the conversation so far (this turn included)."""
     called = [step.name for step in turn.steps]
     if question.tools:
         in_order = iter(called)
@@ -136,63 +238,85 @@ def score(question: Question, turn: Turn) -> dict:
         if not (question.tools_optional and not called)
     )
     answer_ok = not question.answer_has or any(text in turn.answer for text in question.answer_has)
-    return {"tools_ok": tools_ok, "args_ok": args_ok, "answer_ok": answer_ok}
+    unsupported = unsupported_figures(turn.answer, evidence)
+    return {
+        "tools_ok": tools_ok,
+        "args_ok": args_ok,
+        "answer_ok": answer_ok,
+        "grounded_ok": not unsupported,
+        "unsupported_numbers": unsupported,
+    }
+
+
+CHECKS = ("tools_ok", "args_ok", "answer_ok", "grounded_ok")
 
 
 def run() -> list[dict]:
     agent = build_agent(checkpointer=InMemorySaver())  # fresh memory, not data/memory.sqlite
     rows = []
     for number, conversation in enumerate(CONVERSATIONS, start=1):
+        evidence: list[Any] = list(PROMPT_FACTS)
         for question in conversation:
             start = time.perf_counter()
             turn = ask(agent, question.text, f"eval-{number}")
             seconds = time.perf_counter() - start
+            evidence += [question.text, *(step.result for step in turn.steps)]
             row = {
                 "conversation": number,
                 "question": question.text,
+                "new": question.new,
                 "expected_tools": question.tools,
                 "called": [{"tool": s.name, "args": s.args} for s in turn.steps],
-                **score(question, turn),
+                **score(question, turn, evidence),
                 "seconds": round(seconds, 1),
                 "answer": turn.answer,
             }
             rows.append(row)
-            marks = " ".join(
-                f"{k[:-3]}:{'ok' if row[k] else 'FAIL'}"
-                for k in ("tools_ok", "args_ok", "answer_ok")
-            )
+            marks = " ".join(f"{k[:-3]}:{'ok' if row[k] else 'FAIL'}" for k in CHECKS)
             print(f"[{number}] {question.text[:60]:<60} {marks}  ({seconds:.1f}s)")
             for step in turn.steps:
                 print(f"      -> {step.name}({json.dumps(step.args, ensure_ascii=False)})")
+            if row["unsupported_numbers"]:
+                print(f"      numbers not in any tool result: {row['unsupported_numbers']}")
     return rows
 
 
-def write_report(rows: list[dict]) -> None:
+def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") -> None:
     folder = PROJECT_ROOT / "report"
-    (folder / "agent_eval.json").write_text(
+    (folder / f"{name}.json").write_text(
         json.dumps(rows, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     total = len(rows)
     lines = [
-        "# Agent evaluation (live qwen2.5:7b on Ollama)",
+        f"# {title or 'Agent evaluation (live qwen2.5:7b on Ollama)'}",
         "",
         f"- Right tools: {sum(r['tools_ok'] for r in rows)}/{total}",
         f"- Right arguments: {sum(r['args_ok'] for r in rows)}/{total}",
         f"- Answer contains the fact from the tool: {sum(r['answer_ok'] for r in rows)}/{total}",
+        f"- Every number traceable to a tool result: {sum(r['grounded_ok'] for r in rows)}/{total}",
         f"- Median time per question: {pd.Series([r['seconds'] for r in rows]).median():.1f}s",
         "",
-        "| # | Question | Tools called | Tools | Args | Answer | Time |",
-        "|---|---|---|---|---|---|---|",
+        "| # | Question | Tools called | Tools | Args | Answer | Grounded | Time |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         called = ", ".join(c["tool"] for c in r["called"]) or "(none)"
-        flags = ["ok" if r[k] else "**fail**" for k in ("tools_ok", "args_ok", "answer_ok")]
-        lines.append(
-            f"| {r['conversation']} | {r['question']} | {called} | {' | '.join(flags)} "
-            f"| {r['seconds']}s |"
-        )
-    (folder / "agent_eval.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n" + "\n".join(lines[2:6]))
+        flags = " | ".join("ok" if r[k] else "**fail**" for k in CHECKS)
+        question = r["question"] + (" *" if r.get("new") else "")
+        lines.append(f"| {r['conversation']} | {question} | {called} | {flags} | {r['seconds']}s |")
+    if any(r.get("new") for r in rows):
+        lines += ["", "\\* Written after the first run, to check the fixes on new wording."]
+    problems = [r for r in rows if not all(r[k] for k in CHECKS)]
+    if problems:
+        lines += ["", "## Failed checks", ""]
+        for r in problems:
+            failed = ", ".join(k[:-3] for k in CHECKS if not r[k])
+            lines.append(f"- [{r['conversation']}] {r['question']} ({failed})")
+            if r["unsupported_numbers"]:
+                numbers = ", ".join(r["unsupported_numbers"])
+                lines.append(f"  - numbers not in any tool result: {numbers}")
+    (folder / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n" + "\n".join(lines[2:7]))
 
 
 if __name__ == "__main__":

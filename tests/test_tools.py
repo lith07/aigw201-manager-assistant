@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import ValidationError
 
 from src.models import churn as churn_model
 from src.models.forecast import train_forecaster
@@ -151,6 +152,9 @@ def test_sales_summary_matches_a_direct_calculation(store, tx):
     assert previous["revenue_gbp"] == revenue(tx, "2011-10-01", "2011-10-31")
     expected_change = round(100 * (result["revenue_gbp"] / previous["revenue_gbp"] - 1), 1)
     assert previous["revenue_change_pct"] == expected_change
+    # The comparison has every figure the current period has, each with its change.
+    for key in ("revenue_gbp", "orders", "customers", "units_sold", "average_order_value_gbp"):
+        assert key in previous and key.removesuffix("_gbp") + "_change_pct" in previous
     assert "2010-11-01" in result["vs_same_period_last_year"]["period"]
 
 
@@ -187,12 +191,16 @@ def test_top_products_are_sorted_and_shares_add_up(store, tx):
     assert sum(item["share_of_revenue_pct"] for item in result["items"]) == pytest.approx(
         100, abs=0.5
     )
+    assert result["listed_share_of_revenue_pct"] == pytest.approx(100, abs=0.1)
     assert result["items"][0]["product"] == PRODUCTS[result["items"][0]["stock_code"]][0]
 
 
 def test_top_customers_leave_out_guests(store):
     result = top_performers(store, "customer", "this_year", n=3)
     assert all(isinstance(item["customer_id"], int) for item in result["items"])
+    # Each customer comes with the ML models' view, so no second tool call is needed.
+    for item in result["items"]:
+        assert item["segment"] in store.segment_names and "churn_risk" in item
     assert "without a customer ID" in result["notes"]
 
 
@@ -224,6 +232,12 @@ def test_segment_lookup_by_id_and_by_name(store):
     assert regular["segment"] != one_off["segment"]
     by_name = customer_segments(store, segment=regular["segment"].lower(), top_n=3)
     assert by_name["segment"] == regular["segment"]
+
+
+def test_only_made_up_customer_ids_give_an_error_with_a_hint(store):
+    for tool in (customer_segments, churn_risk):
+        with pytest.raises(ToolInputError, match="top_performers"):
+            tool(store, customer_ids=[12345, 67890])
 
 
 def test_churn_risk_for_named_customers(store):
@@ -303,3 +317,8 @@ def test_tools_return_json(tools, name, args):
 def test_bad_arguments_come_back_as_errors(tools):
     assert "Did you mean" in tools["sales_summary"].invoke({"country": "Germny"})["error"]
     assert "revenue_forecast" in tools["sales_trend"].invoke({"period": "next month"})["error"]
+
+
+def test_an_argument_the_tool_does_not_have_is_an_error(tools):
+    with pytest.raises(ValidationError, match="country"):  # the agent's ToolNode reports it
+        tools["churn_risk"].invoke({"country": "United Kingdom"})
