@@ -163,6 +163,7 @@ Saved files in `models/`: `segmentation.joblib`, `churn_model.joblib`, `forecast
 - Top churn drivers (mean |SHAP|): number of orders, days since the last order, total spend.
 
 **Revenue forecast (stretch):** backtest MAPE 6.7% for the model vs 6.5% for "same month last year". The model wins in November (1.2% vs 2.8% error), the baseline wins in September and October. With only two years of history the simple baseline is hard to beat. The model's advantage is that it can finish a partial month: December 2011 = £445K already sold + £508K expected = **£953K**; January 2012 = **£626K**.
+The model is kept as it is and the tie is reported honestly. So the chatbot never presents one exact number: the forecast tool adds a likely range (the 6.7% average backtest error, applied to the days still to come), which gives December 2011 £919K to £987K and January 2012 £584K to £668K.
 
 _TODO (Step 10): public download link for the models._
 
@@ -177,7 +178,7 @@ Code: `src/tools/`. Each tool is a plain Python function, wrapped as a LangChain
 | `top_performers` | Data analysis | Top products, countries or customers | `category`, `period`, `n`, `country`, `metric` |
 | `customer_segments` | ML (KMeans) | Overview of the segments with suggested actions, the segment of given customers, or one segment's top customers | `customer_ids`, `segment` |
 | `churn_risk` | ML (XGBoost + SHAP) | Churn probability and the main reasons for given customers, or the customers most worth saving | `customer_ids`, `segment`, `top_n`, `rank_by` |
-| `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2 months vs last year, with the backtest accuracy | `months` |
+| `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2 months, with a likely range, vs last year | `months` |
 
 How the tools are designed for a small (7B) model:
 

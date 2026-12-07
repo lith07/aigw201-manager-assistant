@@ -255,6 +255,12 @@ def test_forecast_finishes_the_current_month(store, tx):
     assert december["month"] == "Dec 2011" and january["month"] == "Jan 2012"
     assert december["actual_so_far_gbp"] == revenue(tx, "2011-12-01", "2011-12-09")
     assert december["forecast_total_gbp"] > december["actual_so_far_gbp"]
+    low, high = december["likely_range_gbp"]
+    assert december["actual_so_far_gbp"] <= low < december["forecast_total_gbp"] < high
+    january_low, january_high = january["likely_range_gbp"]
+    error = store.forecast["mape_model"] / 100  # nothing of January is known yet
+    assert january_low == pytest.approx(january["forecast_total_gbp"] * (1 - error), abs=0.02)
+    assert january_high == pytest.approx(january["forecast_total_gbp"] * (1 + error), abs=0.02)
     assert december["same_month_last_year_gbp"] == revenue(tx, "2010-12-01", "2010-12-31")
     with pytest.raises(ToolInputError):
         revenue_forecast(store, months=6)
