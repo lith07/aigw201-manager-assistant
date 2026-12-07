@@ -116,7 +116,7 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 1. On Kaggle, run `notebooks/03_ollama_server.ipynb` (GPU T4 x2, internet on, the secrets attached). It prints the **Public URL**.
 2. Put that URL in `.env` as `OLLAMA_BASE_URL` (with `NGROK_DOMAIN` set, it never changes).
 3. Check the connection: `python -m src.agent.llm` should print two `OK` lines (model found, tool call works).
-4. Start the app: `streamlit run app.py`, then open http://localhost:8501. The first start takes about 20 seconds (it loads the data and models and scores every active customer once).
+4. Start the app: `streamlit run app.py` (in the activated `.venv`; without it, run `.\.venv\Scripts\python -m streamlit run app.py`), then open http://localhost:8501. The first start takes about 20 seconds (it loads the data and models and scores every active customer once).
 
 **What the app does**
 
