@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 5 of 10 (chatbot tools). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 6 of 10 (Ollama server on Kaggle). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -96,16 +96,27 @@ If PowerShell blocks `Activate.ps1`, run once: `Set-ExecutionPolicy -Scope Curre
 |---|---|---|
 | `01_eda.ipynb` | Data quality, sales, customers, churn and forecast checks; saves report figures | Input: Online Retail II UCI; CPU; internet off |
 | `02_train_models.ipynb` | Clones this repo, runs the pipeline, trains and evaluates the 3 models, saves `.joblib` files, metrics and figures (`aigw201_outputs.zip`) | Input: Online Retail II UCI; CPU; **internet on**; secret `GITHUB_TOKEN` attached |
-| `03_ollama_server.ipynb` | _TODO (Step 6)_ | GPU; internet on |
+| `03_ollama_server.ipynb` | Installs Ollama, downloads `qwen2.5:7b`, tests tool calling and GPU use, and opens a token-protected ngrok HTTPS URL for the laptop | **GPU T4 x2**; **internet on**; secrets `NGROK_AUTHTOKEN`, `OLLAMA_API_TOKEN` (+ optional `NGROK_DOMAIN`) |
 
 To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Import Notebook** and upload the `.ipynb` file. Add the dataset with **Add Input**, then **Run All**. Outputs (figures, JSON) appear under `/kaggle/working`, where you can download them.
 
 ## 6. Running the system
 
-_TODO (Steps 6 and 8):_
-1. Start the Ollama + ngrok notebook on Kaggle and copy its public URL.
-2. Put that URL in `.env` as `OLLAMA_BASE_URL`.
-3. Run `streamlit run app.py`.
+**One-time setup**
+
+1. Create a free account at [ngrok.com](https://ngrok.com). Copy your authtoken (dashboard → *Your Authtoken*) and, optionally, your free domain (dashboard → *Domains*, e.g. `your-name.ngrok-free.dev`).
+2. Make a random API token on the laptop: `.venv\Scripts\python -c "import secrets; print(secrets.token_hex(32))"`.
+3. In Kaggle → *Add-ons → Secrets*, add `NGROK_AUTHTOKEN`, `OLLAMA_API_TOKEN` (the random token) and optionally `NGROK_DOMAIN`.
+4. In `.env` on the laptop, set `OLLAMA_API_TOKEN` to the same random token.
+
+**Each time**
+
+1. On Kaggle, run `notebooks/03_ollama_server.ipynb` (GPU T4 x2, internet on, the secrets attached). It prints the **Public URL**.
+2. Put that URL in `.env` as `OLLAMA_BASE_URL` (with `NGROK_DOMAIN` set, it never changes).
+3. Check the connection: `python -m src.agent.llm` should print two `OK` lines (model found, tool call works).
+4. _TODO (Step 8):_ `streamlit run app.py`.
+
+Security: ngrok refuses any request without `Authorization: Bearer <OLLAMA_API_TOKEN>` before it reaches Kaggle, and Ollama itself only listens on `127.0.0.1` inside the notebook. Stop the Kaggle session after the demo to save GPU quota (about 30 hours a week).
 
 ## 7. Data pipeline
 

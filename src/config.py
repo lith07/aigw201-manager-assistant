@@ -18,6 +18,7 @@ class Settings:
 
     ollama_base_url: str
     ollama_model: str
+    ollama_api_token: str  # Bearer token the ngrok tunnel checks; empty for a local Ollama
     data_dir: Path
     models_dir: Path
     memory_db_path: Path
@@ -33,6 +34,7 @@ def get_settings() -> Settings:
     return Settings(
         ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"),
         ollama_model=os.getenv("OLLAMA_MODEL", "qwen2.5:7b"),
+        ollama_api_token=os.getenv("OLLAMA_API_TOKEN", "").strip(),
         data_dir=_project_path("DATA_DIR", "data"),
         models_dir=_project_path("MODELS_DIR", "models"),
         memory_db_path=_project_path("MEMORY_DB_PATH", "data/memory.sqlite"),
