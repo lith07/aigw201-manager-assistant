@@ -5,7 +5,7 @@ from dataclasses import replace
 import httpx
 from ollama import ResponseError
 
-from src.agent.llm import client_kwargs, explain_error, make_client
+from src.agent.llm import client_kwargs, explain_error, make_client, masked_url, run_checks
 from src.config import get_settings
 
 
@@ -36,3 +36,13 @@ def test_errors_say_what_to_do():
     assert "not running" in explain_error(ResponseError("offline", 404), s)
     assert "OLLAMA_BASE_URL" in explain_error(httpx.ConnectError("no route"), s)
     assert "OLLAMA_BASE_URL" in explain_error(ConnectionError("Failed to connect"), s)
+
+
+def test_tunnel_address_is_masked_for_screenshots():
+    assert masked_url("https://quiet-river-1234.ngrok-free.dev") == "https://quie...ngrok-free.dev"
+    assert masked_url("http://localhost:11434") == "http://localhost:11434"
+
+
+def test_checks_report_an_unreachable_server():
+    [(passed, message)] = run_checks(settings(ollama_base_url="http://127.0.0.1:9"))
+    assert not passed and "OLLAMA_BASE_URL" in message

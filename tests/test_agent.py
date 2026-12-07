@@ -183,3 +183,45 @@ def test_real_tools_have_room_in_the_context():
 def _no_real_store(monkeypatch):
     """These tests never load the real data: build_agent always gets a prompt here."""
     monkeypatch.setattr(graph, "get_store", lambda: pytest.fail("real store loaded"))
+
+
+def test_progress_messages_arrive_in_order_and_turns_split(tmp_path):
+    seen = []
+    agent, _ = make_agent(
+        [tool_call("last_month"), AIMessage("£1.44M."), AIMessage("Hello again!")],
+        make_checkpointer(tmp_path / "memory.sqlite"),
+    )
+    ask(agent, "Sales last month?", "t4", on_message=lambda m: seen.append(type(m).__name__))
+    assert seen == ["AIMessage", "ToolMessage", "AIMessage"]  # call, result, answer
+    ask(agent, "Thanks!", "t4")
+    turns = graph.conversation(agent, "t4")
+    assert [(q, t.answer, len(t.steps)) for q, t in turns] == [
+        ("Sales last month?", "£1.44M.", 1),
+        ("Thanks!", "Hello again!", 0),
+    ]
+    assert graph.conversation(agent, "never-used") == []
+
+
+def test_a_failing_server_leaves_a_note_and_raises(tmp_path):
+    class DownLLM(ScriptedLLM):
+        def _generate(self, *args, **kwargs):
+            raise ConnectionError("Failed to connect to Ollama")
+
+    llm = DownLLM(messages=iter([]), seen=[])
+    agent = build_agent(llm=llm, tools=[sales_summary], prompt="RULES",
+                        checkpointer=make_checkpointer(tmp_path / "memory.sqlite"))  # fmt: skip
+    with pytest.raises(ConnectionError):
+        ask(agent, "Sales last month?", "t5")
+    [(question, turn)] = graph.conversation(agent, "t5")
+    assert question == "Sales last month?" and turn.answer == graph.NO_ANSWER
+
+
+def test_saved_conversations_are_listed_most_recent_first(tmp_path):
+    checkpointer = make_checkpointer(tmp_path / "memory.sqlite")
+    assert graph.thread_ids(checkpointer) == []  # works on a new, empty database
+    agent, _ = make_agent([AIMessage("a"), AIMessage("b"), AIMessage("c")], checkpointer)
+    for thread in ("first", "second", "first"):
+        ask(agent, "hi", thread)
+    assert graph.thread_ids(checkpointer) == ["first", "second"]
+    checkpointer.delete_thread("first")
+    assert graph.thread_ids(checkpointer) == ["second"]

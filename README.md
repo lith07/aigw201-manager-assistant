@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 7 of 10 (LangGraph agent). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 8 of 10 (Streamlit app). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -52,14 +52,16 @@ The raw file is **not** stored in git. To run anything locally, put it in `data/
 
 ```
 AIGW201/
-├── app.py                 # Streamlit chat UI (Step 8)
+├── app.py                 # Streamlit chat app (Step 8): streamlit run app.py
+├── .streamlit/config.toml # app listens on localhost only
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
 │   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
 │   ├── models/            # segmentation, churn, forecast + save/load (Step 4)
 │   ├── viz.py             # shared chart style for report figures
 │   ├── tools/             # 6 functions the LLM can call: sales analysis + the 3 ML models (Step 5)
-│   └── agent/             # LangGraph agent + memory (Step 7)
+│   ├── agent/             # LangGraph agent + memory + live evaluation (Step 7)
+│   └── ui/                # tables and charts of tool results for the app (Step 8)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
 ├── models/                # trained .joblib models
 ├── data/                  # raw + processed data (git-ignored)
@@ -114,7 +116,16 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 1. On Kaggle, run `notebooks/03_ollama_server.ipynb` (GPU T4 x2, internet on, the secrets attached). It prints the **Public URL**.
 2. Put that URL in `.env` as `OLLAMA_BASE_URL` (with `NGROK_DOMAIN` set, it never changes).
 3. Check the connection: `python -m src.agent.llm` should print two `OK` lines (model found, tool call works).
-4. _TODO (Step 8):_ `streamlit run app.py`.
+4. Start the app: `streamlit run app.py`, then open http://localhost:8501. The first start takes about 20 seconds (it loads the data and models and scores every active customer once).
+
+**What the app does**
+
+- **Chat with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first. Pick one to continue it (also after a restart), start a new one, or delete one.
+- **Live progress:** while the model works, a status box shows each tool call as it happens, for example `top_performers(category='customer', n=5)`.
+- **"Tools used" under every answer:** each tool call with its arguments, a chart (sales trend, top products/countries/customers, segments, forecast with its likely range) and a table of the result, plus the raw JSON. The manager can check every figure in the answer. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
+- **Sidebar:** example questions to click, and **Check connection** (the same checks as `python -m src.agent.llm`).
+- **Server off:** if the Kaggle notebook is not running, the app says what to do, and the conversation keeps a short note instead of an answer.
+- **Privacy:** the app listens on `localhost` only (`.streamlit/config.toml`), and it shows only the start of the ngrok address, so screenshots for the report do not reveal it.
 
 Security: ngrok refuses any request without `Authorization: Bearer <OLLAMA_API_TOKEN>` before it reaches Kaggle, and Ollama itself only listens on `127.0.0.1` inside the notebook. Stop the Kaggle session after the demo to save GPU quota (about 30 hours a week).
 

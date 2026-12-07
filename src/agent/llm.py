@@ -71,37 +71,57 @@ def explain_error(error: Exception, settings: Settings) -> str:
     return f"{type(error).__name__}: {error}"
 
 
-def check_connection(settings: Settings | None = None) -> bool:
-    """Print whether the server answers, has the model, and can call a tool. True if all pass."""
+def run_checks(settings: Settings | None = None) -> list[tuple[bool, str]]:
+    """Does the server answer, have the model, and call a tool? One (passed, message) per check.
+    Used by the command line below and by the app's sidebar."""
     settings = settings or get_settings()
     client = make_client(settings)
-    print(f"Server: {settings.ollama_base_url}")
-    print(f"Token:  {'set' if settings.ollama_api_token else 'not set (fine for a local Ollama)'}")
     try:
         models = [m.model for m in client.list().models]
-        if settings.ollama_model not in models:
-            print(f"FAIL: {settings.ollama_model} is not on the server (found: {models}).")
-            return False
-        print(f"OK    {settings.ollama_model} is on the server")
+    except Exception as error:  # noqa: BLE001 - every failure gets a readable next step
+        return [(False, explain_error(error, settings))]
+    if settings.ollama_model not in models:
+        return [(False, f"{settings.ollama_model} is not on the server (found: {models}).")]
+    results = [(True, f"{settings.ollama_model} is on the server")]
 
-        start = time.perf_counter()
+    start = time.perf_counter()
+    try:
         reply = client.chat(
             model=settings.ollama_model,
             messages=[{"role": "user", "content": "What were total sales last month?"}],
             tools=[TEST_TOOL],
         )
-        seconds = time.perf_counter() - start
-    except Exception as error:  # noqa: BLE001 - every failure gets a readable next step
-        print("FAIL: " + explain_error(error, settings))
-        return False
+    except Exception as error:  # noqa: BLE001
+        return [*results, (False, explain_error(error, settings))]
+    seconds = time.perf_counter() - start
 
     calls = reply.message.tool_calls or []
     if not calls:
-        print(f"FAIL: the model answered without calling the tool: {reply.message.content!r}")
-        return False
+        message = f"the model answered without calling the tool: {reply.message.content!r}"
+        return [*results, (False, message)]
     call = calls[0].function
-    print(f"OK    tool call {call.name}({dict(call.arguments)}) in {seconds:.1f}s")
-    return True
+    return [*results, (True, f"tool call {call.name}({dict(call.arguments)}) in {seconds:.1f}s")]
+
+
+def check_connection(settings: Settings | None = None) -> bool:
+    """Print the checks above. True if all pass."""
+    settings = settings or get_settings()
+    print(f"Server: {settings.ollama_base_url}")
+    print(f"Token:  {'set' if settings.ollama_api_token else 'not set (fine for a local Ollama)'}")
+    results = run_checks(settings)
+    for passed, message in results:
+        print(("OK    " if passed else "FAIL: ") + message)
+    return all(passed for passed, _ in results)
+
+
+def masked_url(url: str) -> str:
+    """Show where the server is without giving away the full tunnel address (screenshots)."""
+    scheme, _, rest = url.partition("://")
+    host = rest.split("/")[0]
+    if not host or host.startswith(("localhost", "127.0.0.1")):
+        return url
+    name, _, domain = host.partition(".")
+    return f"{scheme}://{name[:4]}...{domain}"
 
 
 if __name__ == "__main__":

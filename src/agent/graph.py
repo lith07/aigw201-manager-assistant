@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ GAVE_UP = (
     "Sorry, I could not finish this answer with the data tools. "
     "Could you ask it in a simpler or more specific way?"
 )
+NO_ANSWER = "(No answer: the language model server could not be reached.)"
 
 
 def make_llm(settings: Settings | None = None) -> ChatOllama:
@@ -130,33 +132,89 @@ def _parse(content: Any) -> Any:
         return content
 
 
-def latest_turn(messages: list[BaseMessage]) -> Turn:
-    """The tool calls and the final answer that followed the last user question."""
-    start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+def _turn(messages: list[BaseMessage]) -> Turn:
+    """The tool calls and the final answer in the messages that followed one user question."""
     calls: dict[str, dict] = {}
     steps = []
-    for message in messages[start + 1 :]:
+    for message in messages:
         if isinstance(message, AIMessage):
             calls.update({call["id"]: call for call in message.tool_calls})
         elif isinstance(message, ToolMessage):
             call = calls.get(message.tool_call_id, {})
             name = call.get("name", message.name or "?")
             steps.append(ToolStep(name, call.get("args", {}), _parse(message.content)))
-    last = messages[-1]
+    last = messages[-1] if messages else None
     answer = last.content if isinstance(last, AIMessage) and not last.tool_calls else ""
     return Turn(answer=str(answer).strip(), steps=steps)
+
+
+def split_turns(messages: list[BaseMessage]) -> list[tuple[str, Turn]]:
+    """A whole conversation as (question, answer with its tool steps) pairs, for the chat view."""
+    starts = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    ends = [*starts[1:], len(messages)] if starts else []
+    return [
+        (str(messages[start].content), _turn(messages[start + 1 : end]))
+        for start, end in zip(starts, ends, strict=True)
+    ]
+
+
+def latest_turn(messages: list[BaseMessage]) -> Turn:
+    """The tool calls and the final answer that followed the last user question."""
+    return split_turns(messages)[-1][1]
 
 
 def thread_config(thread_id: str) -> dict:
     return {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS}
 
 
-def ask(agent, question: str, thread_id: str = "default") -> Turn:
-    """Send one question in a conversation thread and return the answer with its tool steps."""
+def ask(
+    agent,
+    question: str,
+    thread_id: str = "default",
+    on_message: Callable[[BaseMessage], None] | None = None,
+) -> Turn:
+    """Send one question in a conversation thread and return the answer with its tool steps.
+
+    on_message is called with each new message as soon as it exists (a tool call, a tool
+    result, the answer), so the app can show progress while the model works.
+    If the LLM server fails, a short note is saved as the answer (the conversation stays
+    question/answer/question...) and the error is raised for the caller to explain.
+    """
     config = thread_config(thread_id)
+    messages: list[BaseMessage] = [HumanMessage(question)]
+
+    def finish_with(text: str) -> None:
+        messages.append(AIMessage(text))
+        if agent.checkpointer:  # keep the saved conversation the same as what was shown
+            agent.update_state(config, {"messages": [messages[-1]]})
+
     try:
-        state = agent.invoke({"messages": [HumanMessage(question)]}, config)
+        for update in agent.stream({"messages": messages[:1]}, config, stream_mode="updates"):
+            for change in update.values():
+                for message in (change or {}).get("messages", []):
+                    messages.append(message)
+                    if on_message:
+                        on_message(message)
     except GraphRecursionError:
-        agent.update_state(config, {"messages": [AIMessage(GAVE_UP)]})
-        state = agent.get_state(config).values
-    return latest_turn(state["messages"])
+        finish_with(GAVE_UP)
+    except Exception:
+        finish_with(NO_ANSWER)
+        raise
+    return latest_turn(messages)
+
+
+# --- the list of saved conversations (for the app's sidebar) --------------------------------
+
+
+def thread_ids(checkpointer: SqliteSaver) -> list[str]:
+    """Saved conversations, the most recently used first."""
+    checkpointer.setup()
+    rows = checkpointer.conn.execute(
+        "SELECT thread_id FROM checkpoints GROUP BY thread_id ORDER BY MAX(checkpoint_id) DESC"
+    )
+    return [row[0] for row in rows]
+
+
+def conversation(agent, thread_id: str) -> list[tuple[str, Turn]]:
+    state = agent.get_state(thread_config(thread_id))
+    return split_turns(state.values.get("messages", []))

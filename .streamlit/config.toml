@@ -1,0 +1,7 @@
+# Streamlit settings for app.py (read when `streamlit run app.py` starts in this folder).
+
+[server]
+address = "localhost"  # reachable only from this computer, not from the local network
+
+[browser]
+gatherUsageStats = false
