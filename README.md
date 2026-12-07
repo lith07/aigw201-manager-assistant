@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 6 of 10 (Ollama server on Kaggle). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 7 of 10 (LangGraph agent). Sections marked _TODO_ are filled in by later steps.
 
 ---
 
@@ -200,7 +200,20 @@ How the tools are designed for a small (7B) model:
 - **Business-friendly ML output:** churn lists rank predicted churners by value at risk (probability x last-12-month spend), and every customer comes with the 2 features that raise their risk most (SHAP), in plain words.
 - Data and models load once (`src/tools/store.py`); the first call takes a few seconds.
 
-_TODO (Step 7): an example tool-call trace from the agent._
+### The agent (`src/agent/`)
+
+```
+START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool calls--> END
+```
+
+- **LLM:** `ChatOllama` (qwen2.5:7b, temperature 0, 16k context) bound to the 6 tools. It decides by itself whether to answer or to call tools, and can call several tools in a row (chaining).
+- **System prompt** (`prompts.py`): the data ends on 9 Dec 2011, so that day is "today"; every number must come from a tool; forecasts are given with their likely range; answers are short and written for a manager.
+- **Memory:** LangGraph's `SqliteSaver` stores each conversation (thread) in `data/memory.sqlite`, so follow-up questions work and a conversation survives a restart. Before each LLM call, the history is trimmed to the latest turns that fit the context window; the current question and its tool results are always kept.
+- **Safety nets:** a failing tool returns an error message to the LLM instead of crashing; a question that needs more than about 5 rounds of tool calls stops with a polite message.
+- **Try it in the terminal:** `python -m src.agent` (tool calls are printed before each answer).
+- **Evaluation:** `python -m src.agent.evaluate` asks 14 fixed manager questions (11 conversations, including follow-ups and a typo) to the live model and checks the tools, the arguments and the facts in the answers. Results go to `report/agent_eval.md`.
+
+_TODO (Step 7, live run): evaluation results and an example tool-call trace._
 
 ## 10. Tests and demo
 
