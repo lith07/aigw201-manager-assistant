@@ -76,3 +76,17 @@ def test_next_questions_follow_the_last_answer():
     greeting_turn = [("What were total sales last month?", Turn("Hello!"))]
     assert "What were total sales last month?" not in next_questions(greeting_turn)
     assert len(next_questions(greeting_turn)) == 2
+
+
+def test_thinking_words_change_and_the_clock_reads_like_claude():
+    import random
+
+    from src.ui.chat import THINKING_WORDS, clock, thinking_word
+
+    rng = random.Random(0)
+    first = thinking_word(rng)
+    assert first in THINKING_WORDS
+    assert all(thinking_word(rng, first) != first for _ in range(50))
+    assert [clock(s) for s in (0, 7.9, 59, 60, 628, -1)] == [
+        "0s", "7s", "59s", "1m 00s", "10m 28s", "0s"
+    ]  # fmt: skip

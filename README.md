@@ -125,7 +125,7 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 *Assistant*, laid out like a modern AI chat app:
 
 - **Start screen:** a greeting, a large chat box in the middle and three suggestions (sales last month, top customers at risk, the December forecast). After the first question the box moves to the bottom.
-- **Answers written as they come:** the answer appears word by word. While the model works, a status line names each tool call (for example *Looking up the top performers...*). **Stop** ends the answer and keeps what was written; the conversation can go on.
+- **Answers written as they come:** while the model works, a line with three moving dots, a playful shop word (*Tallying*, *Browsing the aisles*...) and a clock shows it is busy, the way Claude does, and each tool call appears as a small line above it (for example `top_performers(category='customer', n=5)`). The answer then appears word by word. **Stop** ends the answer and keeps what was written; the conversation can go on.
 - **Sources under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range), a table and the raw JSON, so the manager can check every figure. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
 - **Actions under every answer:** copy, thumbs up or down, and the time the answer took. The last answer also has **Retry** (ask again) and **Edit** (change the question and ask again).
 - **Suggested next questions:** three follow-ups built from the last answer's tool results (for example, after a ranking of countries, how the second country did compared with the year before).

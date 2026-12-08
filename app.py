@@ -48,6 +48,26 @@ STYLE = """
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left;
 }
 
+/* While an answer is written: three moving dots, a shop word and a clock (views/chat.py). */
+.thinking { display: flex; align-items: center; gap: 0.6rem; line-height: 1.6; }
+.thinking .dots { display: inline-flex; gap: 0.2rem; }
+.thinking .dots i {
+    width: 0.35rem; height: 0.35rem; border-radius: 50%; background: #3b82f6;
+    animation: thinking-dot 1.2s ease-in-out infinite;
+}
+.thinking .dots i:nth-child(2) { animation-delay: 0.15s; }
+.thinking .dots i:nth-child(3) { animation-delay: 0.3s; }
+.thinking .word { animation: thinking-word 2.4s ease-in-out infinite; }
+.thinking .clock { opacity: 0.55; font-size: 0.9em; font-variant-numeric: tabular-nums; }
+@keyframes thinking-dot {
+    0%, 80%, 100% { opacity: 0.3; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-0.2rem); }
+}
+@keyframes thinking-word { 0%, 100% { opacity: 0.6; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+    .thinking .dots i, .thinking .word { animation: none; opacity: 1; }
+}
+
 /* Small icon actions under an answer: copy (plain HTML) next to Streamlit's buttons. */
 .copy-answer {
     border: none; background: transparent; color: inherit; opacity: 0.65; cursor: pointer;

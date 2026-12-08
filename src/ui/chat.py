@@ -4,6 +4,7 @@ suggested next questions. Plain functions without Streamlit, so they are tested 
 
 from __future__ import annotations
 
+import random
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -29,6 +30,39 @@ STARTERS = [
 ]
 TITLE_LENGTH = 40
 SEGMENTS_QUESTION = "What customer segments do we have, and what should we do with each?"
+
+
+# While an answer is written, a playful shop word next to three moving dots and a clock, the way
+# Claude shows it is working. A new word at each step (a tool call, reading its result).
+THINKING_WORDS = [
+    "Tallying",
+    "Restocking",
+    "Stocktaking",
+    "Price-checking",
+    "Browsing the aisles",
+    "Counting the till",
+    "Checking the shelves",
+    "Crunching numbers",
+    "Rummaging",
+    "Bargain-hunting",
+    "Window-shopping",
+    "Unboxing",
+    "Gift-wrapping",
+    "Ringing up",
+    "Pondering",
+    "Mulling it over",
+]
+
+
+def thinking_word(rng: random.Random, previous: str = "") -> str:
+    """A thinking word, never the one shown just before."""
+    return rng.choice([word for word in THINKING_WORDS if word != previous])
+
+
+def clock(seconds: float) -> str:
+    """Time since the question, as Claude shows it: 7s, 1m 05s."""
+    seconds = max(0, int(seconds))
+    return f"{seconds}s" if seconds < 60 else f"{seconds // 60}m {seconds % 60:02d}s"
 
 
 def new_thread_id() -> str:

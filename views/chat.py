@@ -2,7 +2,8 @@
 
 - An empty conversation opens on a greeting, a large chat box in the middle and three short
   suggestions. After the first question the chat box moves to the bottom.
-- Answers are written word by word; the Stop button keeps what was written so far.
+- Answers are written word by word under a "thinking" line (moving dots, a shop word and a
+  clock) and one line per tool call; the Stop button keeps what was written so far.
 - Under each answer: its sources (the tool calls, with chart, table and JSON), copy, thumbs
   up or down, the time it took, and for the last one Retry and Edit, plus suggested next
   questions.
@@ -13,6 +14,7 @@
 from __future__ import annotations
 
 import html
+import random
 import time
 from dataclasses import replace
 from datetime import datetime
@@ -26,10 +28,12 @@ from src.config import get_settings
 from src.ui import resources
 from src.ui.chat import (
     STARTERS,
+    clock,
     greeting,
     matches,
     new_thread_id,
     next_questions,
+    thinking_word,
     title_of,
     to_markdown,
 )
@@ -405,17 +409,54 @@ def show_next_questions() -> None:
     )
 
 
+# Ticks the clock of the thinking line in the browser, so it keeps counting while Python waits for
+# the model. One timer for the page; it reads the start time from the line itself.
+CLOCK_SCRIPT = """<script>
+if (!window.thinkingClock) {
+  window.thinkingClock = setInterval(() => {
+    for (const line of document.querySelectorAll(".thinking[data-start]")) {
+      const s = Math.max(0, Math.floor((Date.now() - Number(line.dataset.start)) / 1000));
+      line.querySelector(".clock").textContent =
+        s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+    }
+  }, 500);
+}
+</script>"""
+
+
+def thinking_line(word: str, started: float) -> str:
+    """Three moving dots, a shop word and a clock: the assistant is working (styles in app.py)."""
+    return (
+        f'<div class="thinking" role="status" data-start="{int(started * 1000)}">'
+        '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>'
+        f'<span class="word">{html.escape(word)}</span>'
+        f'<span class="clock">{clock(time.time() - started)}</span></div>{CLOCK_SCRIPT}'
+    )
+
+
 def answer(question: str) -> None:
     """Ask the agent and show its progress and its answer as it is written."""
     st.chat_message("user", avatar=AVATARS["user"]).markdown(plain(question))
     reply = st.chat_message("assistant", avatar=AVATARS["assistant"])
     st.empty()  # clears what the page showed below (old suggestions) while the answer is written
     with reply:
-        status = st.status("Thinking...", expanded=False)
-        if source != "chat":  # the chat box shows its own Stop button only for its questions
-            st.button("Stop", key="stop", icon=":material/stop:")
-        box = st.empty()
+        steps = st.container(gap="xxsmall")  # one line per tool call
+        box = st.empty()  # the answer, word by word
+        with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+            thinking = st.empty()
+            if source != "chat":  # the chat box shows its own Stop button only for its questions
+                st.button("Stop", key="stop", icon=":material/stop:", type="tertiary")
         written: list[str] = []
+        rng = random.Random()
+        started = time.time()
+        word = [thinking_word(rng)]
+
+        def think(new_word: bool = True) -> None:
+            if new_word:
+                word[0] = thinking_word(rng, word[0])
+            thinking.html(
+                thinking_line(word[0], started), width="content", unsafe_allow_javascript=True
+            )
 
         def on_token(text: str) -> None:
             written.append(text)
@@ -426,12 +467,13 @@ def answer(question: str) -> None:
                 written.clear()
                 box.empty()
                 for call in message.tool_calls:
-                    name = tool_name(call["name"])
-                    status.write(f"{name}: `{call_label(call['name'], call['args'])}`")
-                    status.update(label=f"Looking up the {name.lower()}...")
+                    label = call_label(call["name"], call["args"])
+                    steps.caption(f":material/database: {tool_name(call['name'])} &nbsp;`{label}`")
+                think()
             elif isinstance(message, ToolMessage):
-                status.update(label="Reading the results...")
+                think()
 
+        think(new_word=False)
         start = time.perf_counter()
         try:
             graph.ask(agent, question, thread, on_message, on_token)
