@@ -1,6 +1,7 @@
 """Tests for src/ui/results.py: what the app shows under an answer ("Tools used")."""
 
-from src.ui.results import call_label, error_of, result_chart, result_table
+from src.ui.overview import _month_last_year, short_gbp
+from src.ui.results import call_label, error_of, number_columns, result_chart, result_table
 
 SUMMARY = {
     "period": "Nov 2011 (2011-11-01 to 2011-11-30)",
@@ -72,3 +73,16 @@ def test_errors_get_no_table_or_chart():
     assert error_of("Error: country: Extra inputs are not permitted").startswith("Error")
     assert result_table("sales_summary", failed) is None
     assert result_chart("sales_trend", failed) is None
+
+
+def test_numbers_get_separators_but_ids_do_not():
+    table = result_table(
+        "top_performers",
+        {"items": [{"rank": 1, "customer_id": 14646, "revenue_gbp": 280206.02}]},
+    )
+    assert number_columns(table) == ["Rank", "Revenue (£)"]
+
+
+def test_start_screen_money_reads_like_the_answers():
+    assert [short_gbp(v) for v in (1439148.89, 953385.84, 525.24)] == ["£1.44M", "£953K", "£525"]
+    assert _month_last_year("Dec 2011") == "Dec 2010"

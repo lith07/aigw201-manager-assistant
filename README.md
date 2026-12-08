@@ -61,7 +61,7 @@ AIGW201/
 │   ├── viz.py             # shared chart style for report figures
 │   ├── tools/             # 6 functions the LLM can call: sales analysis + the 3 ML models (Step 5)
 │   ├── agent/             # LangGraph agent + memory + live evaluation (Step 7)
-│   └── ui/                # tables and charts of tool results for the app (Step 8)
+│   └── ui/                # app helpers: result tables and charts, start-screen cards (Step 8)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
 ├── models/                # trained .joblib models
 ├── data/                  # raw + processed data (git-ignored)
@@ -120,10 +120,13 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 
 **What the app does**
 
-- **Chat with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first. Pick one to continue it (also after a restart), start a new one, or delete one.
+- **Start screen:** four headline cards for the last full month, read straight from the data tools and the ML models (revenue and orders with their change on the month before and a 12-month line, the forecast for the current month, and the customers at high churn risk), then six starter questions to click. It works even when the language model is off.
+- **Model status:** a badge in the header says whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`).
+- **Chat with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first. Pick one to continue it (also after a restart), start a new one, or delete the open one (bin icon).
 - **Live progress:** while the model works, a status box shows each tool call as it happens, for example `top_performers(category='customer', n=5)`.
-- **"Tools used" under every answer:** each tool call with its arguments, a chart (sales trend, top products/countries/customers, segments, forecast with its likely range) and a table of the result, plus the raw JSON. The manager can check every figure in the answer. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
-- **Sidebar:** example questions to click, and **Check connection** (the same checks as `python -m src.agent.llm`).
+- **"Data behind this answer" under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range), a table of the result and the raw JSON. The manager can check every figure in the answer. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
+- **Sidebar:** the conversations, and under **Language model** a **Test the connection** button (the same checks as `python -m src.agent.llm`).
+- **Look:** a light and a dark theme (Inter font, one blue accent shared with the charts) in `.streamlit/config.toml`; the menu at the top right switches between them.
 - **Server off:** if the Kaggle notebook is not running, the app says what to do, and the conversation keeps a short note instead of an answer.
 - **Privacy:** the app listens on `localhost` only (`.streamlit/config.toml`), and it shows only the start of the ngrok address, so screenshots for the report do not reveal it.
 

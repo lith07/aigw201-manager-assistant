@@ -82,3 +82,17 @@ def test_churn_scores_every_active_customer(store):
     assert result["summary"]["customers_scored"] > 4000
     assert len(result["customers"]) == 5
     assert all(c["churn_probability"] >= 0.5 for c in result["customers"])
+
+
+def test_start_screen_cards_agree_with_the_tools(store):
+    from src.ui.overview import headline
+
+    month, cards = headline(store)
+    assert month == "Nov 2011"
+    shown = {card.label: (card.value, card.delta, card.compared_with) for card in cards}
+    assert shown["Revenue, Nov 2011"] == ("£1.44M", "+34.1%", "vs Oct 2011")
+    assert shown["Orders, Nov 2011"] == ("2,740", "+37.9%", "vs Oct 2011")
+    assert shown["Forecast, Dec 2011"][1:] == ("+24.3%", "vs Dec 2010")
+    assert len(cards[0].trend) == 12  # Dec 2010 to Nov 2011, complete months only
+    high = int((store.churn_scores["churn_probability"] >= 0.7).sum())
+    assert shown["High churn risk"][0] == f"{high:,}"

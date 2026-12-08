@@ -5,3 +5,47 @@ address = "localhost"  # reachable only from this computer, not from the local n
 
 [browser]
 gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"  # no developer menu or Deploy button; the menu keeps the theme picker
+
+# --- look and feel -------------------------------------------------------------------------
+# One blue accent (the charts use the same blue, src/ui/results.py), quiet grey surfaces and
+# the Inter typeface. Both a light and a dark theme: the menu lets the user switch, and the
+# app follows the computer's setting at first. Contrast of the accent with white button text:
+# 5.1:1 (light) and 3.7:1 (dark, bold labels).
+
+[theme]
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Inter, sans-serif"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+baseRadius = "0.75rem"
+buttonRadius = "0.6rem"
+showWidgetBorder = true
+metricValueFontSize = "1.75rem"
+metricValueFontWeight = 650
+chartCategoricalColors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]  # src/viz.py PALETTE
+
+[theme.light]
+primaryColor = "#1c6dd0"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f6fa"
+textColor = "#1b2330"
+borderColor = "#e3e8ef"
+dataframeHeaderBackgroundColor = "#f4f6fa"
+
+[theme.light.sidebar]
+backgroundColor = "#f7f9fc"
+secondaryBackgroundColor = "#eef2f7"
+
+[theme.dark]
+primaryColor = "#3b82f6"
+backgroundColor = "#0f141b"
+secondaryBackgroundColor = "#18202b"
+textColor = "#e6ebf2"
+borderColor = "#2a3441"
+dataframeHeaderBackgroundColor = "#18202b"
+
+[theme.dark.sidebar]
+backgroundColor = "#121821"
+secondaryBackgroundColor = "#1b2430"

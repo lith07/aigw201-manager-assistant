@@ -22,6 +22,14 @@ SUMMARY_ROWS = {
     "units_sold": "Units sold",
     "average_order_value_gbp": "Average order value (£)",
 }
+TOOL_TITLES = {  # how the app names each tool for the manager
+    "sales_summary": "Sales summary",
+    "sales_trend": "Sales trend",
+    "top_performers": "Top performers",
+    "customer_segments": "Customer segments (ML model)",
+    "churn_risk": "Churn risk (ML model)",
+    "revenue_forecast": "Revenue forecast (ML model)",
+}
 LIST_KEYS = {  # tool -> the list in its result that becomes the table
     "sales_trend": "points",
     "top_performers": "items",
@@ -98,6 +106,12 @@ def result_table(name: str, result: Any) -> pd.DataFrame | None:
         percent = (100 * table.pop("churn_probability")).round(1)
         table.insert(position, "churn_probability_pct", percent)
     return table.rename(columns=_heading)
+
+
+def number_columns(table: pd.DataFrame) -> list[str]:
+    """Columns to show with thousands separators (1,439,148.89), leaving IDs as they are."""
+    numeric = table.select_dtypes("number").columns
+    return [c for c in numeric if not str(c).lower().endswith(" id")]
 
 
 # --- charts: one series each, so one colour and no legend; tooltips on every mark ----------

@@ -16,6 +16,7 @@ from ollama import Client, ResponseError
 from src.config import Settings, get_settings
 
 REQUEST_TIMEOUT_S = 180  # the first request after a restart also loads the model into GPU memory
+STATUS_TIMEOUT_S = 5  # the quick check in the app's header must not hold the page up
 
 # A tiny tool, only to check that the model answers with a tool call (function calling).
 TEST_TOOL = {
@@ -71,19 +72,31 @@ def explain_error(error: Exception, settings: Settings) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+def server_status(settings: Settings | None = None) -> tuple[bool, str]:
+    """Does the server answer, and does it have the model? Only asks for the model list (no
+    chat), with a short timeout: the app shows the result in its header on every page."""
+    settings = settings or get_settings()
+    headers = client_kwargs(settings)["headers"]
+    client = Client(host=settings.ollama_base_url, headers=headers, timeout=STATUS_TIMEOUT_S)
+    try:
+        models = [m.model for m in client.list().models]
+    except Exception as error:  # noqa: BLE001 - every failure gets a readable next step
+        return False, explain_error(error, settings)
+    if settings.ollama_model not in models:
+        return False, f"{settings.ollama_model} is not on the server (found: {models})."
+    return True, f"{settings.ollama_model} is on the server"
+
+
 def run_checks(settings: Settings | None = None) -> list[tuple[bool, str]]:
     """Does the server answer, have the model, and call a tool? One (passed, message) per check.
     Used by the command line below and by the app's sidebar."""
     settings = settings or get_settings()
-    client = make_client(settings)
-    try:
-        models = [m.model for m in client.list().models]
-    except Exception as error:  # noqa: BLE001 - every failure gets a readable next step
-        return [(False, explain_error(error, settings))]
-    if settings.ollama_model not in models:
-        return [(False, f"{settings.ollama_model} is not on the server (found: {models}).")]
-    results = [(True, f"{settings.ollama_model} is on the server")]
+    ready, message = server_status(settings)
+    if not ready:
+        return [(False, message)]
+    results = [(True, message)]
 
+    client = make_client(settings)
     start = time.perf_counter()
     try:
         reply = client.chat(
