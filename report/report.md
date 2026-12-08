@@ -1,0 +1,692 @@
+---
+title: Retail Manager AI Assistant
+subtitle: An English-speaking chatbot that analyses sales data and runs machine-learning models through function calling
+module: AIGW201 Introduction to AI · Coursework (60% of the module grade)
+student_name: [Your full name]
+student_id: [Your student ID]
+class: [Your class]
+lecturer: [Lecturer's name]
+date: [Submission date]
+model_link: [Shared link to the trained models, to be added]
+---
+
+:::summary
+**Summary.** This MVP is an AI assistant for the manager of a UK online gift wholesaler. The manager asks questions in plain English. An open-source language model (qwen2.5:7b, served with Ollama) decides when to call one of six Python tools. The tools analyse one million sales lines and run three machine-learning models: customer segmentation (KMeans), churn classification (XGBoost, chosen against Logistic Regression and Random Forest) and a monthly revenue forecast. The language model then explains the result. Conversations are remembered in SQLite, and a Streamlit web app shows each answer with the tool calls and data behind it.
+
+**Key results.** Churn model: ROC-AUC 0.77 and recall 0.92 on a later month the model never saw. Segmentation: 4 segments (silhouette 0.36); the 20% of customers called "Champions" bring 73% of revenue. In a live test with 17 manager questions, the chatbot chose the right tools and arguments 17 times out of 17, and 16 of the 17 answers used only figures returned by the tools (the 17th rounded £460.48 to £460.50). 157 automated tests pass.
+:::
+
+## 1. Introduction
+
+### 1.1 Scenario and requirements
+
+The coursework asks for the MVP of an AI chatbot that works as an assistant for a manager. It must (a) chat like a human in English, (b) help the manager analyse data and bring out results, and (c) carry out tasks such as classification and prediction. Three tasks follow from this: build the chatbot (Task 1), build at least one ML model and one data pipeline (Task 2), and connect them with function calling (Task 3).
+
+I chose the role of an AI engineer building an assistant for the sales manager of an online gift wholesaler, using the public **Online Retail II** dataset. Typical questions the manager should be able to ask are:
+
+- "What were total sales last month, and how does that compare with last year?" (data analysis)
+- "What customer segments do we have, and what should I do with each?" (clustering)
+- "Which of our best customers are likely to stop buying?" (classification)
+- "How much revenue will we make in December?" (prediction)
+
+### 1.2 What was built
+
+- **A local language model.** qwen2.5:7b runs in Ollama on a free Kaggle GPU and is reached through a protected HTTPS tunnel. No paid AI API is used.
+- **An agent with memory.** LangGraph runs the loop "language model, tools, language model" and stores every conversation in SQLite, so follow-up questions work, even after a restart.
+- **A data pipeline** that turns the raw file into clean transactions, customer features and monthly sales, in four documented and tested stages.
+- **Three ML models**: KMeans customer segments, a churn classifier (three algorithms compared and tuned), and a revenue forecast compared with a seasonal baseline.
+- **Six tools** that the language model can call: three for sales analysis and three that run the ML models.
+- **A Streamlit web app** in the style of modern chat assistants, plus a dashboard page that does not need the language model.
+- **Evaluation and tests**: a live evaluation of 17 manager questions and 157 automated tests.
+
+### 1.3 Where each marking criterion is covered
+
+Table: Marking scheme and the sections of this report that cover it {#tab-criteria}
+
+| Criterion | Points | What was done | Section |
+|---|---:|---|---|
+| 1.1 Coherent conversation | 5 | Follow-up questions, greetings, memory of the manager's name and market | 6.4, Appendix A |
+| 1.2 Development framework | 5 | LangGraph agent, ChatOllama, Streamlit, modular `src/` package | 2, 6 |
+| 1.3 Run LLM locally | 5 | Ollama serves qwen2.5:7b on a GPU we control; no cloud LLM API | 6.1 |
+| 1.4 Memory for agent | 5 | SqliteSaver checkpoints per conversation, history trimming | 6.3 |
+| 2.1 Data pipeline quality | 15 | Ingestion, cleaning, features, transformation; row counts logged; tests | 4 |
+| 2.2 Model implementation | 15 | KMeans, Logistic Regression vs Random Forest vs XGBoost, Poisson regression | 5 |
+| 2.3 Evaluation and results | 5 | Silhouette, ROC-AUC, F1, confusion matrix, SHAP, backtest MAPE | 5 |
+| 3.1 Function calling logic | 15 | Six typed tools with descriptions and JSON schemas; the LLM chooses | 7.1 to 7.3 |
+| 3.2 Tool integration | 15 | Tools run the models and pass JSON back to the LLM; live evaluation | 7.4, 7.5 |
+| 4.1 Project report | 10 | This report | all |
+| 4.2 Code quality and README | 5 | Typed, documented modules, ruff, 157 tests, README, demo GIF | 9, Appendix B |
+
+### 1.4 AI techniques used
+
+The project combines several of the AI methods from the module (learning outcomes 1 to 3):
+
+Table: AI techniques in the project and the module topic they come from {#tab-techniques}
+
+| Technique | Where it is used | Module topic |
+|---|---|---|
+| Intelligent agent that perceives and acts | The LangGraph agent reads the question (percept) and acts by calling tools (actuators) until it can answer | Week 1: intelligent agents |
+| Unsupervised learning (clustering) | KMeans customer segmentation on RFM features | Week 5: unsupervised learning |
+| Supervised learning (classification) | Churn: Logistic Regression, Random Forest, XGBoost | Week 4: supervised learning |
+| Regression and probability | Poisson regression forecast; churn probabilities; SHAP explanations | Weeks 3 and 4 |
+| Data preprocessing | Cleaning, feature engineering, log transform, scaling, time-based split | Week 4: data preprocessing |
+| Natural language processing and generative AI | A transformer language model that understands questions and writes answers | Weeks 8 and 10 |
+
+## 2. System architecture
+
+@fig-architecture shows the parts of the system and how they talk to each other.
+
+![Architecture. The laptop runs the app, the agent, the tools and the models; the language model runs in Ollama on a Kaggle GPU and is reached through a token-protected ngrok tunnel. The ML models are trained in Kaggle notebooks.](figures/00_architecture.svg){#fig-architecture width=100%}
+
+The main design idea is a **division of labour**: the language model handles language (understanding the question, choosing a tool, writing the answer), and Python code handles numbers (filtering sales, running the models). A 7-billion-parameter model is good at the first job but unreliable at arithmetic, so every figure in an answer must come from a tool. Section 7.5 shows that this rule had to be enforced and tested.
+
+The second idea is to **keep heavy work off the laptop**. The models are trained in Kaggle notebooks and saved as `.joblib` files. The language model needs a GPU, so it runs on Kaggle as well. The laptop only runs the Streamlit app, the agent and the tools, which need little memory.
+
+Table: Main components and libraries (exact versions are pinned in requirements.txt) {#tab-stack}
+
+| Layer | Technology | Code |
+|---|---|---|
+| User interface | Streamlit 1.68 (chat page and dashboard page) | `app.py`, `views/`, `src/ui/` |
+| Agent | LangGraph 1.2 (StateGraph with an LLM node and a tool node), langchain-ollama 1.2 | `src/agent/` |
+| Memory | langgraph-checkpoint-sqlite (SqliteSaver), file `data/memory.sqlite` | `src/agent/graph.py` |
+| Language model | qwen2.5:7b in Ollama, Kaggle T4 GPU, ngrok HTTPS tunnel | `notebooks/03_ollama_server.ipynb` |
+| Tools | 6 LangChain StructuredTools with pydantic argument schemas | `src/tools/` |
+| ML | scikit-learn 1.9.1, XGBoost 3.2.0, SHAP 0.51 | `src/models/` |
+| Data | pandas 2.3.3, Parquet files | `src/pipeline/` |
+| Training and EDA | Kaggle notebooks (CPU) | `notebooks/01_eda.ipynb`, `notebooks/02_train_models.ipynb` |
+
+**What happens when the manager asks a question:**
+
+1. The manager types a question in the Streamlit chat page.
+2. The app sends it to the LangGraph agent with the conversation's ID. The agent loads the earlier messages of that conversation from SQLite.
+3. The **LLM node** sends the system prompt, the conversation and the JSON schemas of the six tools to Ollama, through the ngrok tunnel.
+4. The model replies either with text (the answer) or with one or more **tool calls**, for example `sales_summary(period="last_month")`.
+5. The **tool node** runs the matching Python function on the cleaned data and the trained models, and adds its JSON result to the conversation.
+6. Back to step 3: the model reads the result and either calls another tool or writes the answer. The answer is streamed to the app word by word.
+7. The app shows the answer with its "Sources" (each tool call with a chart, a table and the raw JSON), and the conversation is saved in SQLite.
+
+## 3. Dataset
+
+### 3.1 Online Retail II
+
+**Online Retail II** (Chen, 2012) contains every sales line of a UK-based online retailer of gifts and homeware from 1 December 2009 to 9 December 2011. Many of its customers are wholesalers. It is published by the UCI Machine Learning Repository under a CC BY 4.0 licence, and the notebooks read the Kaggle mirror "Online Retail II UCI" (a CSV copy of the same data).
+
+Table: Columns of the raw data {#tab-columns}
+
+| Column | Meaning | Example |
+|---|---|---|
+| Invoice | Invoice number; a "C" at the start marks a cancellation | 489434, C489449 |
+| StockCode | Product code | 85048 |
+| Description | Product name | 15CM CHRISTMAS GLASS BALL 20 LIGHTS |
+| Quantity | Units on the line (negative for cancellations) | 12 |
+| InvoiceDate | Date and time of the invoice | 2009-12-01 07:45 |
+| Price | Unit price in pounds sterling | 6.95 |
+| Customer ID | Customer number (missing for guest orders) | 13085 |
+| Country | Customer's country | United Kingdom |
+
+### 3.2 Why this dataset
+
+- **It supports both kinds of question in the brief.** Transactions answer analysis questions (sales by period, product or country). Customer histories support ML tasks: segmentation, churn prediction and forecasting.
+- **It is real and messy.** Cancellations, duplicates, missing customer IDs and non-product lines make the data pipeline meaningful, as the brief asks.
+- **It is large enough** (1,067,371 lines, 5,833 identified customers, 25 months) for reliable models, yet small enough for a free Kaggle CPU.
+- **It has a clear manager.** A sales manager of a wholesaler is a realistic user of an assistant.
+- The data is old (2009 to 2011). I kept it because the methods do not depend on the year. The assistant treats **9 December 2011, the last day in the data, as "today"**, so "last month" means November 2011. The system prompt and the tool descriptions say this explicitly.
+
+### 3.3 Data quality
+
+The EDA notebook (`notebooks/01_eda.ipynb`) measured the problems in the raw data before any cleaning rules were written.
+
+Table: Data quality checks on the raw data (1,067,371 lines) {#tab-quality}
+
+| Check | Lines | Share | Decision |
+|---|---:|---:|---|
+| Missing Customer ID | 243,007 | 22.8% | Keep for sales totals (13.5% of revenue); leave out of customer models |
+| Exact duplicate lines | 34,335 | 3.2% | Remove |
+| Cancellations (invoice starts with "C") | 19,494 | 1.8% | Remove, together with the purchase each one reverses (6,909 lines) |
+| Price of 0 or less | 6,207 | 0.6% | Remove (free samples, write-offs) |
+| Non-product stock codes (postage, fees, manual) | 6,093 | 0.6% | Remove: not product sales |
+| Missing description | 4,382 | 0.4% | Fill from other lines with the same stock code |
+| Quantity of 0 or less (not a cancellation) | 3,457 | 0.3% | Remove (stock adjustments) |
+| Bad-debt adjustments (invoice starts with "A") | 6 | 0.0% | Remove |
+
+@fig-quantity-price shows that quantities and prices are very skewed: most lines are small, but a few wholesale orders are huge. These are real purchases, so they are kept, and the skew is handled later by a log transform.
+
+![Quantity and price per line, on log scales. The dashed lines mark the 99th percentiles.](figures/01_quantity_price_distribution.png){#fig-quantity-price width=85%}
+
+### 3.4 What the EDA showed
+
+**Seasonality.** Revenue climbs from September to a peak in November, before Christmas, in both years (@fig-monthly and @fig-yoy). This shapes the forecast model and also explains why churn rates differ between months (Section 5.2). The data ends on 9 December 2011, so December 2011 is only partly covered and is never treated as a full month.
+
+![Monthly revenue and orders. The last month (dotted) is partial because the data ends on 9 December 2011.](figures/02_monthly_revenue_orders.png){#fig-monthly width=80%}
+
+![Monthly revenue, 2010 against 2011. The two years follow the same seasonal pattern, so "the same month last year" is a strong baseline for forecasting.](figures/10_revenue_year_over_year.png){#fig-yoy width=88%}
+
+**Markets.** The UK brings 85% of revenue. The largest markets abroad are Ireland, the Netherlands, Germany and France (@fig-countries). The tools therefore accept a country argument, and the dashboard can leave out the UK.
+
+![Top 10 countries outside the UK by revenue.](figures/03_top_countries.png){#fig-countries width=85%}
+
+**Customers.** Revenue is concentrated: the top 20% of customers bring 77% of revenue (@fig-concentration). Losing one big customer matters, which motivates the churn model and the ranking of at-risk customers by the revenue they bring.
+
+![Cumulative share of revenue by customer, biggest spenders first.](figures/08_customer_revenue_concentration.png){#fig-concentration width=68%}
+
+**When people order.** Orders come on weekdays and Sundays between 9:00 and 16:00, and almost never on Saturdays (@fig-weekday). This is why the forecast model uses the day of the week.
+
+![Orders by weekday and hour.](figures/05_orders_weekday_hour.png){#fig-weekday width=88%}
+
+**Churn signal.** At the cutoff of 1 September 2011, 50% of the 4,313 customers active in the previous year bought nothing in the next 90 days. The longer a customer has been away, the more likely they are to churn: 25% after 0 to 30 days, 70% after 181 to 365 days (@fig-churn-recency). Recency is therefore a strong feature, and the problem is learnable.
+
+![Churn rate by days since the last purchase, at the 1 September 2011 cutoff.](figures/09_churn_by_recency.png){#fig-churn-recency width=80%}
+
+## 4. Data pipeline
+
+### 4.1 Overview
+
+The pipeline is a Python package (`src/pipeline/`) with one module per stage. The same code runs in the Kaggle training notebook and on the laptop, and one command runs it all:
+
+```powershell
+python -m src.pipeline.run --input data/raw/online_retail_II.csv --output data/processed
+```
+
+Table: The four pipeline stages {#tab-pipeline}
+
+| Stage | Module | Input | Output |
+|---|---|---|---|
+| 1. Ingestion | `ingest.py` | Raw CSV or Excel file | Typed table with snake_case columns |
+| 2. Cleaning | `clean.py` | Typed table | Valid product sales + `cleaning_report.json` |
+| 3. Feature engineering | `features.py` | Clean sales | RFM table, churn snapshots, monthly sales |
+| 4. Transformation | `transform.py` | Features | Scaled features inside the model pipelines; time-based train/test split |
+
+Outputs are written to `data/processed/`: `transactions.parquet`, `rfm.parquet`, `churn.parquet`, `monthly.parquet` and `cleaning_report.json`. Parquet keeps the column types and loads in under a second, which matters because the app loads the data when it starts.
+
+### 4.2 Ingestion
+
+`ingest.py` reads either the original Excel file (two sheets, one per year) or the Kaggle CSV. It maps every known spelling of each column to one snake_case name (`invoice`, `stock_code`, `description`, `quantity`, `invoice_date`, `price`, `customer_id`, `country`) and sets the types: codes as text (so "85123A" is not read as a number), dates as datetimes, and the customer ID as a nullable integer, because 23% of the IDs are missing.
+
+### 4.3 Cleaning
+
+`clean.py` applies the rules from the EDA in a fixed order. Every step records how many lines it removed, which gives an exact audit trail (@tab-cleaning).
+
+Table: Cleaning steps and lines removed (from cleaning_report.json) {#tab-cleaning}
+
+| Step | Lines before | Removed | Lines after | % of raw |
+|---|---:|---:|---:|---:|
+| Drop exact duplicate lines | 1,067,371 | 34,335 | 1,033,036 | 3.22% |
+| Remove cancellations and the purchases they reverse | 1,033,036 | 25,436 | 1,007,600 | 2.38% |
+| Drop bad-debt adjustments | 1,007,600 | 6 | 1,007,594 | 0.00% |
+| Drop non-product stock codes | 1,007,594 | 4,632 | 1,002,962 | 0.43% |
+| Drop quantity or price of 0 or less | 1,002,962 | 5,927 | 997,035 | 0.56% |
+
+After cleaning, 997,035 lines remain (93.4% of the raw data). Three rules need a word of explanation:
+
+- **Cancellations.** Deleting only the cancellation lines would leave the original purchases in the data, so revenue and customer activity would be overstated. Each cancellation is therefore matched with the purchase it reverses: the same customer, stock code and quantity, and the latest purchase before the cancellation. Each purchase can be matched only once.
+- **Outliers.** Very large orders (for example 80,995 units of one product) look like outliers, but they are real wholesale purchases. The cleaning keeps them; the log transform in stage 4 stops them from dominating the models.
+- **Missing customer IDs.** These guest orders are real sales, so they stay in sales totals. Customer features simply skip them, and the tools say so in their notes.
+
+The cleaning also gives each stock code one description (filling the missing ones), uses plain country names ("EIRE" becomes "Ireland") and adds `revenue = quantity × price`.
+
+### 4.4 Feature engineering
+
+`features.py` builds three tables.
+
+**RFM features for segmentation.** For each customer: **Recency** (days since the last order, counted from 10 December 2011), **Frequency** (number of different invoices) and **Monetary** value (total spend). RFM is a standard way to describe customer value in marketing (Fader, Hardie and Lee, 2005).
+
+**Churn snapshots for classification.** Churn is defined at a cutoff date: a customer who bought something in the 365 days before the cutoff *churns* if they buy nothing in the 90 days after it. The features use only purchases **before** the cutoff, and the label uses only purchases **after** it, so the model never sees the future. One snapshot is built for every month from December 2010 to September 2011, which gives many training rows and lets the model be tested on a later month.
+
+Table: The nine churn features, computed at each cutoff from the previous 365 days {#tab-churn-features}
+
+| Feature | Meaning |
+|---|---|
+| `recency_days` | Days between the last order and the cutoff |
+| `frequency` | Number of orders |
+| `monetary` | Total spend (£) |
+| `n_products` | Number of different products bought |
+| `tenure_days` | Days since the customer's first order ever |
+| `days_between_orders` | Average gap between orders (365 for a single order) |
+| `orders_last_90d` | Orders in the last 90 days before the cutoff |
+| `revenue_last_90d` | Spend in the last 90 days before the cutoff |
+| `is_uk` | 1 if the customer mostly orders from the UK |
+
+Average order value was tried and dropped: it equals monetary divided by frequency, so after the log transform it is an exact combination of two other features. This made the logistic regression coefficients and their SHAP values unstable.
+
+**Monthly and daily sales.** Revenue, orders, customers and units per month, with empty months filled with zeros and an `is_complete` flag for the partial last month. The forecast uses daily revenue, where days without sales (such as Saturdays) count as zero.
+
+### 4.5 Transformation
+
+The EDA showed that frequency and monetary value are extremely right-skewed (skew 12.1 and 26.7). KMeans and logistic regression use distances and linear scores, so a few huge customers would dominate them. Every numeric feature is therefore passed through `log1p` and then `StandardScaler` (mean 0, standard deviation 1). @fig-rfm shows the effect: the monetary skew drops from 26.7 to 0.3.
+
+![RFM features before (top) and after (bottom) the log1p transform.](figures/07_rfm_distributions.png){#fig-rfm width=100%}
+
+These transformers are scikit-learn objects placed **inside each model's Pipeline**. They are fitted on the training data only, and they are saved in the same `.joblib` file as the model, so the chatbot's tools pass raw features to the saved model and get the same preprocessing automatically.
+
+**Time-based split.** Customers appear in several monthly snapshots, so a random split would put the same customer in training and test data. Instead, `temporal_split` tests on the 1 September 2011 snapshot and trains only on snapshots whose 90-day label window ends before that date (December 2010 to June 2011). Inside the training data, cross-validation uses `GroupKFold` on the customer ID, so all rows of one customer stay in the same fold.
+
+### 4.6 Quality of the pipeline code
+
+Each stage is a set of small functions with docstrings and type hints. `tests/test_pipeline.py` checks them on hand-made rows whose answers were worked out by hand: for example, that a cancellation removes exactly the purchase it reverses, and that churn features ignore purchases after the cutoff. `tests/test_tools_real_data.py` checks that the tools agree with the pipeline's outputs and with the Kaggle training run on the real data.
+
+## 5. Machine-learning models
+
+All three models are trained in `notebooks/02_train_models.ipynb` on Kaggle. The notebook clones this project's code, runs the pipeline, trains and evaluates the models, and saves the models, `metrics.json` and figures 11 to 19. The model code itself is in `src/models/`.
+
+### 5.1 Customer segmentation (clustering)
+
+**Method.** KMeans groups customers whose scaled log-RFM values are close. It suits this task: the data has three continuous features, the groups should be easy to explain by their centres, and the method is fast on 5,833 customers.
+
+**Choosing the number of segments.** k was tried from 2 to 8. @fig-choose-k shows the inertia (elbow method) and the silhouette score (Rousseeuw, 1987). k = 2 has the best silhouette (0.439), but two groups are too coarse for a manager to act on. Among 3 to 6 segments, k = 4 has the best silhouette (0.363), and the elbow bends there too. So k = 4.
+
+![Choosing k: inertia (left) and silhouette score (right).](figures/11_kmeans_choose_k.png){#fig-choose-k width=95%}
+
+**Naming the segments.** Each cluster is named automatically from where its centre sits: "recent" if its recency is below average, "valuable" if its frequency and spend are above average. This gives four names a manager understands, and the names stay correct if the model is retrained and the cluster numbers change.
+
+Table: The four customer segments {#tab-segments}
+
+| Segment | Customers | Median days since last order | Median orders | Median spend | Share of revenue |
+|---|---:|---:|---:|---:|---:|
+| Champions | 1,168 (20%) | 16 | 13 | £4,905 | 73% |
+| At-risk big spenders | 1,469 (25%) | 178 | 4 | £1,447 | 17% |
+| Promising newcomers | 1,231 (21%) | 23 | 3 | £715 | 6% |
+| Hibernating | 1,971 (34%) | 400 | 1 | £269 | 4% |
+
+![What each segment looks like (medians).](figures/12_segment_profiles.png){#fig-segment-profiles width=100%}
+
+![Share of customers against share of revenue in each segment.](figures/13_segment_value.png){#fig-segment-value width=85%}
+
+The segments are distinct and useful (@fig-segment-profiles, @fig-segment-value): one fifth of the customers bring almost three quarters of the revenue, while a quarter of customers who used to spend well have not ordered for about six months. The `customer_segments` tool returns a suggested action for each segment, for example "contact the at-risk big spenders with a personal offer".
+
+### 5.2 Churn classification
+
+**Task.** Predict whether a customer who bought in the last year will buy nothing in the next 90 days. This is binary classification. The output is a probability, which lets the manager rank customers and the tools explain the risk.
+
+**Models compared.** Three model families, from simple to complex:
+
+- **Logistic Regression**: linear, fast and easy to explain; the baseline. `class_weight="balanced"`.
+- **Random Forest**: many decision trees on random samples; captures non-linear patterns and interactions. `class_weight="balanced"`.
+- **XGBoost** (Chen and Guestrin, 2016): gradient-boosted trees, usually the strongest family on tabular data.
+
+**Training data.** 29,816 snapshot rows from seven monthly cutoffs (December 2010 to June 2011), with a churn rate of 64%. **Test data:** the 4,316 customers active at 1 September 2011, with a churn rate of 50%. The models never see the test snapshot during training or tuning.
+
+**Hyperparameter tuning.** Each family was tuned with `GridSearchCV` and 5-fold `GroupKFold` cross-validation on the training data, scored by ROC-AUC. ROC-AUC measures how well the model ranks churners above customers who stay, whatever threshold is used later, and it is not fooled by class imbalance the way accuracy is.
+
+Table: Hyperparameter grids and the best values found {#tab-grids}
+
+| Model | Grid searched | Best values |
+|---|---|---|
+| Logistic Regression | C: 0.01, 0.1, 1, 10 | C = 1.0 |
+| Random Forest | n_estimators: 200, 400; max_depth: 6, 10, 16; min_samples_leaf: 5, 20 | 400 trees, max_depth 6, min_samples_leaf 5 |
+| XGBoost | n_estimators: 200, 400; max_depth: 3, 5; learning_rate: 0.05, 0.1; subsample: 0.8, 1.0 | 200 trees, max_depth 3, learning_rate 0.05, subsample 0.8 |
+
+**Choice of model.** The model is chosen on the cross-validation ROC-AUC, not on the test set, so the test result stays an honest estimate. XGBoost has the best CV ROC-AUC (0.790) and the best CV F1 (0.825), so it was chosen.
+
+Table: Churn models: cross-validation and the unseen test snapshot (threshold 0.5) {#tab-churn-results}
+
+| Model | CV ROC-AUC | Test ROC-AUC | Precision | Recall | F1 | Accuracy |
+|---|---:|---:|---:|---:|---:|---:|
+| Logistic Regression | 0.783 | 0.767 | 0.656 | 0.832 | 0.733 | 0.695 |
+| Random Forest | 0.789 | 0.774 | 0.654 | 0.846 | 0.738 | 0.696 |
+| **XGBoost (chosen)** | **0.790** | 0.767 | 0.623 | 0.922 | 0.744 | 0.680 |
+
+![Test metrics of the three models on the 1 September 2011 snapshot.](figures/14_churn_model_comparison.png){#fig-churn-comparison width=92%}
+
+:::figure-row
+![ROC curves on the test snapshot.](figures/15_churn_roc_curves.png){#fig-roc width=100%}
+![Confusion matrix of XGBoost on the test snapshot.](figures/16_churn_confusion_matrix.png){#fig-confusion width=82%}
+:::
+
+**Reading the results.**
+
+- All three models reach a test ROC-AUC of about 0.77, far above a random guess (0.5), and the ROC curves almost overlap (@fig-roc). When three different algorithms score within 0.01 of each other, the limit is the information in the features, not the algorithm.
+- XGBoost catches **92% of the customers who really churn** (2,009 of 2,178). The price is precision: 38% of the customers it flags do come back (1,214 false alarms, @fig-confusion). For a retention campaign this trade-off is acceptable, because missing a customer who leaves costs much more than sending one extra offer.
+- The model over-flags on the test month for a known reason: the training snapshots have a 64% churn rate, but the 90 days after 1 September fall in the Christmas season, when more customers come back (50%). The tools therefore describe the list as "customers worth contacting, not certain losses".
+
+**Explaining the model with SHAP.** SHAP values (Lundberg and Lee, 2017) split each prediction into the contribution of each feature. @fig-shap-importance shows the average impact: the number of orders, the days since the last order and the total spend matter most. @fig-shap-beeswarm shows the direction, which matches business sense: few orders, a long time since the last order and long gaps between orders push the risk up; a long history and recent spending push it down.
+
+![Mean absolute SHAP value of each feature (XGBoost).](figures/17_churn_shap_importance.png){#fig-shap-importance width=80%}
+
+![SHAP value of every feature for 1,000 test customers. Red = high feature value; right = higher churn risk.](figures/18_churn_shap_beeswarm.png){#fig-shap-beeswarm width=88%}
+
+The chatbot uses SHAP for every single customer as well: `churn_risk` returns the two features that raise each customer's risk the most, in plain words (for example "days since last order: 235").
+
+**Deployed model.** After the evaluation, the chosen settings are refitted on all labelled snapshots (December 2010 to September 2011), so the saved model has seen the most recent behaviour. The tools score customers at 9 December 2011.
+
+### 5.3 Revenue forecast (prediction)
+
+**Task.** Predict total revenue for the current month and the next one or two, for questions such as "How much will we sell in December?".
+
+**Method.** There are only 24 full months, too few to train a model on monthly totals. The model therefore predicts **daily** revenue (about 700 training days) and adds the days up per month. It is a Poisson regression, a generalised linear model:
+
+```text
+expected revenue on a day = exp(trend + weekday effect + month effect + Christmas break)
+```
+
+The exponential keeps forecasts positive and makes the effects multiply ("a November day sells about 1.8 times an average day"), which suits retail seasonality. For a month that has already started, the days in the data count as actual sales and only the remaining days are predicted.
+
+**Baseline and backtest.** A forecast is only useful if it beats a simple rule. The baseline is the seasonal naive forecast, "the same month last year" (Hyndman and Athanasopoulos, 2021). For each of September, October and November 2011, the model was trained only on the days before that month and compared with the baseline.
+
+Table: Backtest of the revenue forecast (absolute percentage error) {#tab-backtest}
+
+| Month | Actual | Model | Model error | Same month last year | Baseline error |
+|---|---:|---:|---:|---:|---:|
+| Sep 2011 | £1,017,635 | £843,091 | 17.2% | £853,963 | 16.1% |
+| Oct 2011 | £1,072,895 | £1,091,032 | 1.7% | £1,066,365 | 0.6% |
+| Nov 2011 | £1,439,149 | £1,421,499 | 1.2% | £1,398,304 | 2.8% |
+| **Mean (MAPE)** | | | **6.7%** | | **6.5%** |
+
+![Monthly revenue with the backtest points and the forecast for December 2011 and January 2012.](figures/19_revenue_forecast.png){#fig-forecast width=95%}
+
+**Honest conclusion.** The model and the baseline are tied (MAPE 6.7% against 6.5%). The model wins in November and the baseline in September and October. With two years of history, "the same month last year" is very hard to beat. The model was kept because it can do what the baseline cannot: finish a month that has already started. December 2011 = £445K already sold + £508K expected = **£953K**; January 2012 = **£626K**. So that the chatbot never presents one exact number, the forecast tool adds a likely range: the 6.7% average backtest error applied to the days still to come, which gives £919K to £987K for December 2011.
+
+### 5.4 Saved models and the shared link
+
+Each model is saved with `joblib` as a dictionary that holds the fitted scikit-learn Pipeline (preprocessing and model together) and its metadata: segment names, the chosen churn model's name and metrics, the date the forecast was trained to and its backtest. `models/metrics.json` keeps all numbers above, the library versions and the code commit of the training run.
+
+Table: Trained model files {#tab-model-files}
+
+| File | Contents | Used by |
+|---|---|---|
+| `models/segmentation.joblib` | log1p + StandardScaler + KMeans (k = 4), segment names, profile | `customer_segments`, `top_performers` |
+| `models/churn_model.joblib` | log1p + StandardScaler + XGBoost, test metrics | `churn_risk`, `top_performers` |
+| `models/forecast_model.joblib` | one-hot calendar features + PoissonRegressor, backtest | `revenue_forecast` |
+| `models/metrics.json` | every metric, library versions, code commit | report, tests |
+
+**Shared link to the trained models:** {{model_link}}
+
+Kaggle and the laptop use the same versions of pandas, scikit-learn, XGBoost, SHAP and joblib (pinned in `requirements.txt`), so the files load without errors. `tests/test_tools_real_data.py` loads the saved models and checks them against `metrics.json`.
+
+## 6. The chatbot (Task 1)
+
+### 6.1 Serving the language model with Ollama
+
+**Model choice: qwen2.5:7b.** The model had to understand English questions, support tool calling in Ollama, and fit on a free GPU. Qwen2.5 7B Instruct (Qwen Team, 2024) is trained for instruction following and structured JSON output, which tool calling depends on. Ollama's default 4-bit version is about 4.7 GB, so it fits easily on a 16 GB T4 GPU, and it is released under the Apache 2.0 licence.
+
+**Serving locally.** The model is served by **Ollama**, an open-source server for running language models on your own hardware. The laptop has no suitable GPU, so Ollama runs inside a Kaggle notebook with a free T4 GPU (`notebooks/03_ollama_server.ipynb`). This is still a self-hosted, local LLM: the model weights run on a machine we control, and no cloud LLM API is used. The lecturer agreed that this setup counts as serving the LLM locally. On a laptop with a GPU, the same app works with Ollama on `http://localhost:11434` by changing one setting.
+
+The notebook:
+
+1. checks the GPU, installs Ollama and starts it with a 16,384-token context window, listening on `127.0.0.1` only;
+2. downloads qwen2.5:7b and tests a tool call;
+3. opens an **ngrok** HTTPS tunnel with a traffic policy that rejects every request without the header `Authorization: Bearer <OLLAMA_API_TOKEN>`. The token is a long random secret kept in Kaggle Secrets and in the laptop's `.env` file, never in the code.
+
+On the laptop, `python -m src.agent.llm` checks the connection: the model is found and a test tool call works.
+
+### 6.2 The agent: LangGraph
+
+The agent is a small LangGraph `StateGraph` (`src/agent/graph.py`) with two nodes:
+
+```text
+START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool calls--> END
+```
+
+- The **agent** node calls `ChatOllama` (temperature 0, so the same question gives the same tool calls) with the six tools bound to it. It either answers or asks for tool calls.
+- The **tools** node (LangGraph's `ToolNode`) runs every requested tool and adds the results to the conversation. The edge back to the agent lets the model chain tools: read one result, then call another.
+- **Safety nets.** A tool that fails returns its error to the model instead of crashing the chat. A question that needs more than about five rounds of tool calls stops with a polite message (`MAX_STEPS = 12` graph steps). If the language-model server is down, the app says what to do and the conversation keeps a short note instead of an answer.
+
+LangGraph was chosen over a hand-written loop because it gives persistence (memory), streaming and a clear, testable graph with very little code.
+
+### 6.3 Memory
+
+LangGraph's **SqliteSaver** checkpointer stores the full message list of every conversation (a "thread") in `data/memory.sqlite`. The app gives each conversation a thread ID, so:
+
+- follow-up questions see the earlier questions, answers and tool results;
+- conversations survive a restart of the app (tested in `tests/test_agent.py`);
+- the sidebar lists earlier conversations, which can be reopened, searched, renamed, downloaded or deleted.
+
+A long conversation would not fit in the model's context window, so before each model call `trim_history` keeps the latest messages that fit in 8,000 tokens, starting at a user question so that a tool result is never separated from the call that produced it. The current question and its tool results are always kept.
+
+### 6.4 Coherent conversation
+
+The system prompt (`src/agent/prompts.py`) tells the model who it is (the assistant of a UK gift wholesaler), what "today" is, and ten rules. The most important ones: every number must come from a tool result; never fill in a figure the tool did not return; call one tool at a time and read its result; give forecasts with their likely range; write short answers for a busy manager; and answer greetings and general questions briefly without tools.
+
+Examples from the live evaluation (all answers are in Appendix A):
+
+- **Follow-up.** "What were total sales last month?" calls `sales_summary(period="last_month")` and answers £1,439,149 for November 2011. The follow-up "How does that compare with the same month last year?" is answered **from memory without a new tool call**, because the first result already contains the comparison (+2.9% on November 2010).
+- **Remembering the person.** "Hi, I'm Lan and I manage the UK market." gets a short greeting with no figures. "What were sales in my market last quarter?" calls `sales_summary(country="United Kingdom", period="2011-Q3")`. "What's my name?" is answered "Lan" from memory.
+- **Typos.** "How did Germny do in 2011?" is understood: the model calls `sales_summary(country="Germany", period="2011")`. Had it passed the typo on, the tool would have answered "Unknown country 'Germny'. Did you mean: Germany?", so that the model could try again.
+- **General questions.** "In one sentence, what does customer churn mean?" is answered directly, without a tool.
+
+## 7. Function calling (Task 3)
+
+### 7.1 Tool definitions
+
+Each tool is a plain Python function in `src/tools/`, wrapped as a LangChain `StructuredTool` in `src/tools/registry.py` with a **name**, a **description** that says when to use it (with example questions), and a **typed argument schema** written with pydantic. LangChain turns the schema into the JSON schema that Ollama shows the model.
+
+Table: The six tools the language model can call {#tab-tools}
+
+| Tool | Type | What it answers | Main arguments |
+|---|---|---|---|
+| `sales_summary` | Data analysis | Revenue, orders, customers, units and average order value for a period, compared with the previous period and the same period last year | `period`, `country` |
+| `sales_trend` | Data analysis | Revenue and orders per month, week or day, with the highest and lowest point | `period`, `country`, `granularity` |
+| `top_performers` | Analysis + ML | Top products, countries or customers; customers come with their segment and churn risk | `category`, `period`, `n`, `country`, `metric` |
+| `customer_segments` | ML (KMeans) | Segment overview with suggested actions, the segment of given customers, or a segment's top customers | `customer_ids`, `segment`, `top_n` |
+| `churn_risk` | ML (XGBoost + SHAP) | Churn probability and main reasons for given customers, or the customers most worth saving | `customer_ids`, `segment`, `top_n`, `rank_by` |
+| `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2, with a likely range, against last year | `months` |
+
+This is the definition the model receives for `top_performers`, generated from its pydantic schema (the `period` description is shortened here):
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "top_performers",
+    "description": "Ranks the top products, countries or customers by revenue (products also by units sold) in a period. Use for: 'top 5 countries by revenue', 'best-selling products in November', 'our biggest customers this year'. Customer results also give each customer's segment and churn risk from the ML models, so 'are any of our top customers likely to leave?' or 'which segment are they in?' needs only this tool.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "category": {"type": "string", "enum": ["product", "country", "customer"], "default": "product", "description": "What to rank."},
+        "period": {"type": "string", "default": "all", "description": "Time period. Relative words count back from the last day in the data (2011-12-09), which is 'today'. Keywords: this_month, last_month, ..."},
+        "n": {"type": "integer", "minimum": 1, "maximum": 20, "default": 5, "description": "How many to return (1-20)."},
+        "country": {"type": "string", "default": "", "description": "Country name, e.g. 'United Kingdom', 'Germany', 'France'. Empty = all countries. Not allowed when category is country."},
+        "metric": {"type": "string", "enum": ["revenue", "units"], "default": "revenue", "description": "Rank by revenue, or by units sold (products only)."}
+      }
+    }
+  }
+}
+```
+
+The enums, limits and defaults are checked by pydantic before the function runs, and an argument the tool does not have is an error, not silently ignored (`extra="forbid"`).
+
+### 7.2 How the model decides, and how a call runs
+
+The model is never told which tool to use. For each question it reads the six descriptions and decides itself whether to answer directly, call one tool, call several, or chain them. A call travels through the system like this:
+
+1. The model's reply contains a structured tool call (an `AIMessage` with `tool_calls`), for example `{"name": "sales_summary", "args": {"period": "last_month"}}`.
+2. `ToolNode` finds the tool by name, validates the arguments with the pydantic schema and calls the Python function with the shared data store (cleaned data and trained models, loaded once).
+3. The function returns a small JSON dictionary. A wrong argument, such as an unknown country, comes back as `{"error": "... Did you mean: Germany?"}` so that the model can fix it.
+4. The result is added to the conversation as a `ToolMessage` linked to the call's ID, and the model is called again to read it.
+5. When the model replies without tool calls, that reply is the answer. The app shows it together with every tool call and result.
+
+### 7.3 Designing tools for a small model
+
+A 7B model makes more mistakes than large cloud models, so the tools are designed to make the right call easy and a wrong one harmless:
+
+- **Periods in plain words.** Tools accept `last_month`, `this_year`, `2011-Q3`, `Nov 2011` or `2011-09-01 to 2011-11-30`, so the model never has to work out dates. A partial period is flagged and compared like for like (1 to 9 December 2011 against 1 to 9 November 2011).
+- **Small, complete answers.** Each result is under about 2,000 characters and already contains the figures the model might be tempted to compute: changes in percent, the last-year comparison and the combined share of a top-N list.
+- **Errors the model can fix.** Unknown countries, segments and periods, made-up customer IDs and unknown arguments all return an error with a hint.
+- **Linked results.** Customer rankings include each customer's segment and churn risk from the ML models, so "Who are our top customers, and are any of them likely to leave?" needs one call. This came from the evaluation (Section 7.5).
+- **Business-friendly ML output.** `churn_risk` ranks predicted churners by **value at risk** (probability × spend in the last 12 months), so the customers most worth saving come first, and gives the SHAP reasons in plain words.
+
+### 7.4 Example: from tool result to answer
+
+The tools run the Task 2 models on the real data. For example, `top_performers(category="customer", period="this_year", n=3)` returns (shortened):
+
+```json
+{
+  "category": "customer",
+  "period": "2011 (2011-01-01 to 2011-12-09), partial: the data does not cover the whole period",
+  "items": [
+    {"rank": 1, "customer_id": 14646, "country": "Netherlands", "revenue_gbp": 270165.14,
+     "orders": 70, "share_of_revenue_pct": 3.0, "segment": "Champions",
+     "churn_probability": 0.006, "churn_risk": "low"},
+    {"rank": 2, "customer_id": 18102, "country": "United Kingdom", "revenue_gbp": 231822.69,
+     "orders": 56, "share_of_revenue_pct": 2.6, "segment": "Champions",
+     "churn_probability": 0.009, "churn_risk": "low"},
+    {"rank": 3, "customer_id": 17450, "country": "United Kingdom", "revenue_gbp": 187578.69,
+     "orders": 43, "share_of_revenue_pct": 2.1, "segment": "Champions",
+     "churn_probability": 0.012, "churn_risk": "low"}
+  ],
+  "listed_share_of_revenue_pct": 7.6,
+  "notes": "Orders without a customer ID (14.3% of revenue) are left out. segment and churn risk ... come from the ML models; churn_risk(customer_ids=[...]) gives the reasons."
+}
+```
+
+In the final evaluation (conversation 6, "Who were our top 3 customers this year, and are any of them likely to stop buying?") the model turned this result into the following answer, shortened here:
+
+> Our top 3 customers this year by revenue were: Customer 14646 from the Netherlands, who spent £270,165.14 and placed 70 orders; Customer 18102 from the United Kingdom, who spent £231,822.69 and placed 56 orders; Customer 17450 from the United Kingdom, who spent £187,578.69 and placed 43 orders. All three customers are predicted to have a low risk of stopping to buy, with churn probabilities of 0.6%, 0.9%, and 1.2% respectively.
+
+Every figure in it comes from the tool result: the language model chose the tool and wrote the sentences, and the Task 2 models produced the segment and churn numbers. The churn model's view of one customer, as returned by `churn_risk`, looks like this:
+
+```json
+{"customer_id": 15749, "churn_probability": 0.802, "risk": "high", "segment": "At-risk big spenders",
+ "days_since_last_order": 235, "orders_last_12_months": 2, "spend_last_12_months_gbp": 24850.9,
+ "raises_risk": ["days since last order: 235", "days since first ever order: 332"],
+ "lowers_risk": ["average days between orders: 97"]}
+```
+
+### 7.5 Evaluation of the chatbot
+
+`python -m src.agent.evaluate` asks the live model 17 fixed manager questions in 13 conversations, including follow-ups, a typo, greetings, memory and a general question. Each answer gets four automatic checks:
+
+- **Tools:** the right tool or tools were called, or none for a greeting or a general question.
+- **Arguments:** they mean the right thing ("last_month" and "2011-11" both count as November 2011).
+- **Fact:** the answer contains the key fact from the tool, for example "1.44" or "1,439" for £1,439,149.
+- **Grounded:** every number in the answer appears in a tool result of that conversation, allowing for rounding. This check catches invented figures.
+
+Table: Live evaluation runs (qwen2.5:7b on the Kaggle T4 GPU) {#tab-eval}
+
+| Run | Questions | Right tools | Right arguments | Fact in answer | Every number from a tool | Median time |
+|---|---:|---:|---:|---:|---:|---:|
+| 1. First version | 14 | 13/14 | 13/14 | 14/14 | 10/14 | 8.9 s |
+| 2. Prompt and tool fixes | 17 | 17/17 | 15/17 | 17/17 | 16/17 | 9.0 s |
+| 3. Final | 17 | 17/17 | 17/17 | 17/17 | 16/17 | 8.7 s |
+| 4. Final, streamed as in the app | 17 | 17/17 | 17/17 | 17/17 | 16/17 | 8.3 s |
+
+**What each run taught me:**
+
+1. **Run 1 chose tools well but invented numbers.** At first only tools, arguments and facts were checked, and 13 of 14 looked fine. Reading the answers showed four with made-up figures; for example, a greeting got a full UK sales report with invented products, and one answer gave a customer a 22% churn risk without calling `churn_risk` (the churn model gives 0.6%). This led to the "grounded" check, stricter prompt rules (never fill in a figure, no own sums, greetings get no figures) and tools that return the figures the model was tempted to compute.
+2. **Run 2 showed a chaining problem.** Three new questions with new wording were added, to check that the fixes were not tuned to the first questions. The model asked for `top_performers` and `churn_risk` in the same step, before it had the customer IDs, so `churn_risk` received made-up IDs (12345, 67890). Forcing one tool per step made the model forget the second call, so that idea was dropped. Instead, customer rankings now carry the segment and churn risk, made-up IDs return an error with a hint, and unknown arguments are errors.
+3. **Run 3 (final):** all expected tools and arguments are right, and no answer invents a figure. The one "grounded" miss is a rounding of £460.48 to £460.50. Reading all 17 answers by hand found two more things the checks do not score. One answer says "below 1%" for a list that includes 1.2%. And in conversation 6 the model still made an extra `churn_risk` call with invented IDs (1, 2, 3); the tool rejected them with a hint, and the answer correctly used the churn risk that `top_performers` had already returned. The fixes from run 2 did not stop the mistake, but they made it harmless. Because small slips remain, the app shows the tool results next to every answer, so the manager can check each figure.
+4. **Run 4** repeats run 3 with answers streamed word by word, as in the app: the scores are the same. The prompt is now frozen: a later "tidier" prompt dropped to 15/17 right tools, so any prompt change must pass this evaluation again.
+
+**Example trace** (conversation 13): the model first guesses arguments that `churn_risk` does not have, reads the error, and switches to the tool that answers the question.
+
+```text
+Manager: Are any of our top 5 UK customers this year likely to stop buying?
+  [tool] churn_risk({"customer_ids": [], "rank_by": "probability", "country": "United Kingdom",
+                     "period": "this_year", "top_n": 5})
+         -> Error: country: Extra inputs are not permitted, period: Extra inputs are not permitted
+  [tool] top_performers({"category": "customer", "country": "United Kingdom", "n": 5,
+                         "period": "this_year"})
+         -> 18102 Champions churn 0.009 low | 17450 Champions 0.012 low | 17511 Champions 0.008 low | ...
+Assistant: Based on the data, none of the top 5 UK customers this year are predicted to stop
+           buying. Customer 18102 (Champions segment, churn probability 0.9%), Customer 17450 (1.2%), ...
+```
+
+## 8. The application
+
+The app (`streamlit run app.py`) has two pages in the top bar: **Assistant** (the chat) and **Dashboard**. The screenshots below were taken with the live model.
+
+![Start screen: a greeting, a large question box and three suggested questions.](screenshots/app_start.jpg){#fig-app-start width=72% .shot}
+
+![While the model works, a line with moving dots, a word and a clock shows it is busy; each tool call appears above it (here `top_performers(...)`), and the answer is written word by word. Stop ends the answer and keeps what was written.](screenshots/app_streaming.jpg){#fig-app-streaming width=72% .shot}
+
+![Every answer has its sources: each tool call with its arguments, as a table, a chart or raw JSON. Under the answer: copy, thumbs up/down, retry, edit and the answer time (6.8 s), then three suggested follow-up questions built from the tool results.](screenshots/app_answer_sources.jpg){#fig-app-sources width=72% .shot}
+
+![A follow-up question chosen from the suggestions, with the chart of its tool result.](screenshots/app_followup_chart.jpg){#fig-app-chart width=72% .shot}
+
+![Dashboard: headline cards for the last full month (with the forecast and the customers at high churn risk), and the monthly revenue trend. It reads the data and the ML models directly, without the language model.](screenshots/app_dashboard.jpg){#fig-app-dashboard width=72% .shot}
+
+![Dashboard rankings for a chosen period. Each panel has an "Ask" button that opens a conversation about it.](screenshots/app_dashboard_rankings.jpg){#fig-app-rankings width=72% .shot}
+
+Other features:
+
+- **Conversations** are listed in the sidebar, most recent first, with search. Each can be renamed, downloaded as Markdown, sent to an analyst (a Markdown file with the tool call behind every answer) or deleted.
+- **Model status.** A badge shows whether the language-model server answers, and "Test the connection" runs the same checks as `python -m src.agent.llm`.
+- **Feedback.** Thumbs up and down are saved with the question and answer in SQLite, for later review.
+- **Light and dark themes**, and privacy: the app listens on `localhost` only and shows only the start of the ngrok address.
+
+A demo GIF of the app answering two questions with the live model is in the project folder (`report/demo/app_demo.gif`) and next to the models at the shared link.
+
+## 9. Testing and code quality
+
+**Automated tests.** `pytest` runs 157 tests in about 30 seconds. None of them needs the language model: the agent and app tests use a scripted fake model that streams answers and makes tool calls the way ChatOllama does. The live model is tested by the evaluation in Section 7.5.
+
+Table: Automated tests {#tab-tests}
+
+| File | Tests | What it checks |
+|---|---:|---|
+| `test_environment.py` | 21 | The pinned libraries are installed and every module imports |
+| `test_pipeline.py` | 18 | Cleaning, RFM and churn features, monthly sales, on hand-made rows |
+| `test_models.py` | 12 | The three models find an obvious pattern in synthetic data; save and load |
+| `test_periods.py` | 28 | "last month", "2011-Q3", "Nov 2011", ranges and bad input |
+| `test_tools.py` | 23 | The six tools on a synthetic shop: figures, rankings, errors with hints |
+| `test_tools_real_data.py` | 9 | Tools and dashboard on the real data agree with the pipeline and the training run |
+| `test_agent.py` | 17 | Tool calls, tool errors, step limit, history trimming, memory after restart, streaming, Stop, Retry |
+| `test_llm.py` | 6 | Bearer token header, helpful error messages, masked ngrok address |
+| `test_evaluate.py` | 4 | The "grounded" check of the evaluation |
+| `test_ui_results.py` | 7 | Charts and tables shown under an answer |
+| `test_ui_app_helpers.py` | 5 | Conversation names, search, ratings, Markdown export, follow-up questions |
+| `test_app.py` | 7 | The real app pages with Streamlit's AppTest |
+
+**Code quality.** The code is a Python package with one job per module (`pipeline`, `models`, `tools`, `agent`, `ui`). Functions are small, typed and documented, and names describe what they hold (`build_churn_features`, `temporal_split`, `value_at_risk`). `ruff check` and `ruff format --check` pass with a 100-character line limit. Settings and secrets come from a `.env` file (`src/config.py`), never from the code, and `.env.example` documents them. The README explains the project, the setup and every step.
+
+**Reproducibility.** Library versions are pinned. The Kaggle notebooks install the same versions as the laptop, record them in `metrics.json` together with the code commit, and the models are trained with fixed random seeds.
+
+## 10. How to run the system
+
+**One-time setup on the laptop** (Windows, Python 3.11):
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+copy .env.example .env
+pytest
+```
+
+**Data and models.** Put the Online Retail II CSV in `data/raw/` and run `python -m src.pipeline.run`, or unzip the outputs of the training notebook (`data/processed/` and `models/`) into the project folder. The trained models are also available at the shared link in Section 5.4.
+
+**Training (optional, on Kaggle).** Import `notebooks/01_eda.ipynb` and `notebooks/02_train_models.ipynb` into Kaggle, add the dataset "Online Retail II UCI" as input and choose Run All. Notebook 02 writes `aigw201_outputs.zip` with the models, metrics and figures.
+
+**Language model (each session).**
+
+1. Create a free ngrok account, and generate a random API token on the laptop with `python -c "import secrets; print(secrets.token_hex(32))"`.
+2. In Kaggle Secrets add `NGROK_AUTHTOKEN`, `OLLAMA_API_TOKEN` (the random token) and optionally `NGROK_DOMAIN`.
+3. Run `notebooks/03_ollama_server.ipynb` on Kaggle with the GPU T4 and internet on. It prints the public URL.
+4. In `.env`, set `OLLAMA_BASE_URL` to that URL and `OLLAMA_API_TOKEN` to the same token. With a local Ollama instead, use `http://localhost:11434` and leave the token empty.
+5. Check the connection: `python -m src.agent.llm` prints two "OK" lines.
+
+**Start the app:**
+
+```powershell
+streamlit run app.py
+```
+
+Then open http://localhost:8501. The terminal chat `python -m src.agent` and the evaluation `python -m src.agent.evaluate` use the same agent. Stop the Kaggle session after use to save GPU quota.
+
+## 11. Limitations and future work
+
+- **The language model still makes small slips.** At temperature 0 the 7B model chose the right tools every time in the evaluation, but it can round a figure or describe a list loosely. The app shows the tool results under every answer for this reason. A larger model, or a final check that compares the answer's numbers with the tool results before showing it, would reduce this.
+- **The LLM server depends on a Kaggle session.** Kaggle limits free GPU time to about 30 hours a week, and the session must be started before a demo. In production, Ollama would run on the company's own GPU server.
+- **Churn precision.** The churn model flags 38% of customers who would come back, partly because the training months had more churn than the Christmas test period. Adding seasonal features (the month of the cutoff) or calibrating the threshold per season could help.
+- **The forecast only ties the baseline.** Two years of history are too few for a stronger model. With more years, or with outside information such as planned promotions, the forecast could improve; for now the tool reports a likely range, not one exact number.
+- **Old data.** The data ends in 2011. The pipeline would work on new data in the same format, but the models would need retraining.
+- **Single user.** The app is an MVP for one manager on one computer. A real deployment would need user accounts and a shared database.
+
+## 12. References
+
+- Chen, D. (2012) *Online Retail II* [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5CG6D
+- Chen, T. and Guestrin, C. (2016) 'XGBoost: A scalable tree boosting system', *Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining*, pp. 785–794. https://doi.org/10.1145/2939672.2939785
+- Fader, P.S., Hardie, B.G.S. and Lee, K.L. (2005) 'RFM and CLV: Using iso-value curves for customer base analysis', *Journal of Marketing Research*, 42(4), pp. 415–430.
+- Hyndman, R.J. and Athanasopoulos, G. (2021) *Forecasting: Principles and Practice*. 3rd edn. Melbourne: OTexts. https://otexts.com/fpp3/
+- LangChain (2026) *LangGraph overview*. https://docs.langchain.com/oss/python/langgraph/overview (Accessed: 8 December 2026).
+- Lundberg, S.M. and Lee, S.-I. (2017) 'A unified approach to interpreting model predictions', *Advances in Neural Information Processing Systems 30*, pp. 4765–4774.
+- ngrok (2026) *Traffic Policy*. https://ngrok.com/docs/traffic-policy/ (Accessed: 8 December 2026).
+- Ollama (2026) *Tool calling*. https://docs.ollama.com/capabilities/tool-calling (Accessed: 8 December 2026).
+- Pedregosa, F. et al. (2011) 'Scikit-learn: Machine learning in Python', *Journal of Machine Learning Research*, 12, pp. 2825–2830.
+- Qwen Team (2024) *Qwen2.5 technical report*. arXiv:2412.15115. https://arxiv.org/abs/2412.15115
+- Rousseeuw, P.J. (1987) 'Silhouettes: A graphical aid to the interpretation and validation of cluster analysis', *Journal of Computational and Applied Mathematics*, 20, pp. 53–65.
+- Russell, S. and Norvig, P. (2021) *Artificial Intelligence: A Modern Approach*. 4th edn. Harlow: Pearson.
+- Streamlit (2026) *Streamlit documentation*. https://docs.streamlit.io (Accessed: 8 December 2026).
+
+### Use of AI tools
+
+I used Claude Code (Anthropic) as an AI programming assistant during this project. It helped me plan the steps, write and review the code, tests and documentation, and draft this report. I chose the scenario, the dataset and the models, ran every notebook on Kaggle, ran the app and the evaluation with the live model, and checked the results reported here.

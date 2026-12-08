@@ -16,6 +16,9 @@ venv/
 .coverage
 htmlcov/
 
+# --- Report build (report/build_pdf.py writes the HTML here) ---
+report/build/
+
 # --- Notebooks ---
 .ipynb_checkpoints/
 

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" font-family="Segoe UI, Arial, sans-serif" fill="#1d2330">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5b6372"/>
+    </marker>
+  </defs>
+  <style>
+    .t { font-size: 12px; font-weight: 600; }
+    .s { font-size: 10.5px; }
+    .x { font-size: 10px; }
+    .lbl { font-size: 10px; fill: #5b6372; }
+    .ln { stroke: #5b6372; stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+    .box { fill: #ffffff; rx: 6; }
+  </style>
+
+  <!-- manager -->
+  <circle cx="60" cy="58" r="11" fill="#c9d6ea"/>
+  <path d="M38,98 Q38,74 60,74 Q82,74 82,98 z" fill="#c9d6ea"/>
+  <text x="60" y="116" text-anchor="middle" class="t">Manager</text>
+  <text x="60" y="130" text-anchor="middle" class="lbl">web browser</text>
+  <line x1="88" y1="70" x2="148" y2="70" class="ln"/>
+  <text x="118" y="63" text-anchor="middle" class="lbl">question</text>
+
+  <!-- laptop -->
+  <rect x="130" y="15" width="300" height="307" rx="10" fill="#eef4fc" stroke="#1c6dd0" stroke-width="1.4"/>
+  <text x="145" y="35" class="t" fill="#1c6dd0">Laptop (Windows): runs the app</text>
+
+  <rect x="150" y="48" width="262" height="44" class="box" stroke="#9bbbe8"/>
+  <text x="162" y="66" class="t">Streamlit app (app.py, views/)</text>
+  <text x="162" y="82" class="s">Assistant chat page · Dashboard page</text>
+  <line x1="281" y1="92" x2="281" y2="108" class="ln"/>
+
+  <rect x="150" y="110" width="262" height="60" class="box" stroke="#9bbbe8"/>
+  <text x="162" y="128" class="t">LangGraph agent (src/agent)</text>
+  <text x="162" y="144" class="s">LLM node ⇄ tool node loop, system prompt</text>
+  <text x="162" y="160" class="s">memory: SqliteSaver → data/memory.sqlite</text>
+  <line x1="281" y1="170" x2="281" y2="186" class="ln"/>
+
+  <rect x="150" y="188" width="262" height="60" class="box" stroke="#9bbbe8"/>
+  <text x="162" y="206" class="t">6 tools for function calling (src/tools)</text>
+  <text x="162" y="222" class="x">sales_summary · sales_trend · top_performers</text>
+  <text x="162" y="238" class="x">customer_segments · churn_risk · revenue_forecast</text>
+  <line x1="281" y1="248" x2="281" y2="264" class="ln"/>
+
+  <rect x="150" y="266" width="262" height="44" class="box" stroke="#9bbbe8"/>
+  <text x="162" y="284" class="t">Data and trained models</text>
+  <text x="162" y="300" class="s">data/processed/*.parquet · models/*.joblib</text>
+
+  <!-- Kaggle GPU: the LLM -->
+  <rect x="545" y="15" width="205" height="170" rx="10" fill="#fdf1e8" stroke="#e8742a" stroke-width="1.4"/>
+  <text x="558" y="35" class="t" fill="#c2581a">Kaggle notebook 03 (T4 GPU)</text>
+  <rect x="560" y="46" width="175" height="58" class="box" stroke="#f0b48a"/>
+  <text x="572" y="64" class="t">Ollama server</text>
+  <text x="572" y="80" class="s">qwen2.5:7b, 16k-token context</text>
+  <text x="572" y="95" class="s">listens on 127.0.0.1 only</text>
+  <line x1="647" y1="124" x2="647" y2="106" class="ln"/>
+  <rect x="560" y="124" width="175" height="48" class="box" stroke="#f0b48a"/>
+  <text x="572" y="142" class="t">ngrok HTTPS tunnel</text>
+  <text x="572" y="158" class="s">checks the API token</text>
+
+  <line x1="414" y1="136" x2="558" y2="136" class="ln"/>
+  <text x="486" y="129" text-anchor="middle" class="lbl">HTTPS /api/chat</text>
+  <line x1="558" y1="156" x2="414" y2="156" class="ln"/>
+  <text x="486" y="170" text-anchor="middle" class="lbl">tool calls, tokens</text>
+
+  <!-- Kaggle CPU: training -->
+  <rect x="545" y="205" width="205" height="105" rx="10" fill="#eaf6f0" stroke="#1f9d6b" stroke-width="1.4"/>
+  <text x="558" y="225" class="t" fill="#157a52">Kaggle notebooks 01, 02 (CPU)</text>
+  <text x="558" y="244" class="s">EDA, data pipeline, training and</text>
+  <text x="558" y="259" class="s">evaluation of the three models</text>
+  <text x="558" y="274" class="s">→ .joblib files, metrics, figures</text>
+  <line x1="545" y1="290" x2="414" y2="290" class="ln"/>
+  <text x="480" y="284" text-anchor="middle" class="lbl">trained models</text>
+
+  <!-- dataset -->
+  <rect x="545" y="335" width="205" height="50" rx="8" fill="#f3f4f6" stroke="#9aa1ab" stroke-width="1.2"/>
+  <text x="558" y="355" class="t">Online Retail II (UCI)</text>
+  <text x="558" y="371" class="s">1.07M sales lines, Dec 2009 to Dec 2011</text>
+  <line x1="647" y1="335" x2="647" y2="312" class="ln"/>
+
+  <!-- note -->
+  <text x="130" y="350" class="lbl">Only the language model runs on the GPU. The data, the three ML models</text>
+  <text x="130" y="364" class="lbl">and the tools stay on the laptop, so every figure in an answer is</text>
+  <text x="130" y="378" class="lbl">computed by Python code, not by the language model.</text>
+</svg>

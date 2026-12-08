@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 9 of 10 (tests and demo). Sections marked _TODO_ are filled in by Step 10 (the report).
+> Status: Step 10 of 10. The coursework report is `report/report.md`; `python report/build_pdf.py` turns it, with all the source code, into `report/AIGW201_report.pdf` (section 12).
 
 ---
 
@@ -68,7 +68,8 @@ AIGW201/
 ├── models/                # trained .joblib models
 ├── data/                  # raw + processed data (git-ignored)
 ├── tests/                 # pytest tests
-├── report/                # report figures and final PDF
+├── report/                # the report: report.md, build_pdf.py + style.css, figures,
+│                          # screenshots, agent evaluations, the final PDF
 ├── requirements.txt       # app dependencies (pinned)
 ├── requirements-dev.txt   # + pytest, ruff, ipykernel
 └── .env.example           # template for your .env (no secrets)
@@ -205,7 +206,7 @@ Saved files in `models/`: `segmentation.joblib`, `churn_model.joblib`, `forecast
 **Revenue forecast (stretch):** backtest MAPE 6.7% for the model vs 6.5% for "same month last year". The model wins in November (1.2% vs 2.8% error), the baseline wins in September and October. With only two years of history the simple baseline is hard to beat. The model's advantage is that it can finish a partial month: December 2011 = £445K already sold + £508K expected = **£953K**; January 2012 = **£626K**.
 The model is kept as it is and the tie is reported honestly. So the chatbot never presents one exact number: the forecast tool adds a likely range (the 6.7% average backtest error, applied to the days still to come), which gives December 2011 £919K to £987K and January 2012 £584K to £668K.
 
-_TODO (Step 10): public download link for the models._
+_TODO: shared download link for the trained models (also goes in `report/report.md`, `model_link`)._
 
 ## 9. Function calling (tools)
 
@@ -268,7 +269,7 @@ What each run taught us:
    - tools that return the figures the model was tempted to make up: the full last-year comparison and the combined share of a top-N list;
    - examples in the prompt that use no real figures, so the model cannot copy an answer from them.
 2. **Run 2 fixed the invented reports but showed a chaining problem.** The 3 questions added after run 1 (marked * in the report) use new wording, to check that the fixes were not tuned to the first questions. The model asked for two tools in the same step, so the second one got made-up customer IDs (12345, 67890, ...). Forcing one tool call per step was tried next, but the model then forgot to make the second call (3 more failures), so that idea was dropped. Fixes: customer lists now include segment and churn risk, made-up IDs return an error with a hint, and a tool argument that does not exist is an error. The expected tools for those questions changed to match: one `top_performers` call now answers them.
-3. **Final run:** all tools and arguments are right, and no answer invents a figure. Reading all 17 answers by hand found two small slips that the checks cannot fully catch. The average order value £460.48 was written as £460.50 (the one flagged number), and one answer said "below 1%" for a list that includes 1.2%. A 7B model at temperature 0 is reliable at choosing tools, but small rounding and wording slips remain. The UI therefore shows the tool results next to each answer (Step 8).
+3. **Final run:** all expected tools and arguments are right, and no answer invents a figure. Reading all 17 answers by hand found two small slips that the checks cannot fully catch. The average order value £460.48 was written as £460.50 (the one flagged number), and one answer said "below 1%" for a list that includes 1.2%. In conversation 6 the model also still made an extra `churn_risk` call with invented IDs (1, 2, 3): the tool rejected them with a hint, and the answer correctly used the churn risk that `top_performers` had already returned, so the run 2 fixes made the mistake harmless. A 7B model at temperature 0 is reliable at choosing tools, but small rounding and wording slips remain. The UI therefore shows the tool results next to each answer (Step 8).
 4. **The prompt is fragile, so it stays as tested.** The run before the final one, with almost the same prompt, gave the same scores. After the final run, a tidier chaining example in prompt rule 3 was tried. It made two answers worse (15/17 right tools): the segments question was answered without a tool. So the prompt stays exactly as in the final run, and any later prompt change must pass this evaluation again.
 
 Example trace from the final run (conversation 13; `python -m src.agent` prints the same in the terminal). The model first guesses an argument that `churn_risk` does not have, reads the error, and switches to the tool that answers the question:
@@ -324,3 +325,19 @@ numpy is the one exception. Kaggle imports numpy before the first cell runs, and
 So the notebook keeps Kaggle's numpy 2.x and tells pip not to change any library that is already loaded.
 Model files written with numpy 2.x load with the laptop's newer numpy 2.4.6, and the notebook records the numpy it used in `models/metrics.json`.
 If pip ever has to change a loaded library, the notebook stops with a clear "restart the session and Run All again" message instead of failing later.
+
+## 12. The report (PDF)
+
+The coursework is submitted as one PDF of at most 5 MB, with selectable code. It is built from:
+
+- `report/report.md`: the report text. The block at the top holds the cover page (name, student ID, class, lecturer, date) and the shared model link; fill these in before the final build.
+- `report/figures/` and `report/screenshots/`: the figures from the Kaggle notebooks, the architecture diagram (`00_architecture.svg`) and screenshots of the app with the live model.
+- `report/agent_eval.json`: the final evaluation, printed as Appendix A (every question, tool call and answer).
+- All source and configuration files, printed as Appendix B.
+
+```powershell
+python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 160 pages, 2.3 MB)
+python report/build_pdf.py --html   # only report/build/report.html, to check in a browser
+```
+
+`build_pdf.py` converts the small part of Markdown that the report uses (no extra library needed), highlights the code with Pygments, and prints the page with Microsoft Edge (or Chrome) in headless mode. PDF tagging is turned off because it made the file 12 MB; the text stays selectable. The script stops if a source file is missing from the appendix or if the PDF is larger than 5 MB, and it lists the cover fields that still need filling in.
