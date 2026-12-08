@@ -96,3 +96,43 @@ def test_start_screen_cards_agree_with_the_tools(store):
     assert len(cards[0].trend) == 12  # Dec 2010 to Nov 2011, complete months only
     high = int((store.churn_scores["churn_probability"] >= 0.7).sum())
     assert shown["High churn risk"][0] == f"{high:,}"
+
+
+def test_dashboard_panels_on_the_real_data(store):
+    from src.ui.dashboard import PERIODS, panels
+
+    data = panels(store, PERIODS["Last 12 months"][0])
+    assert len(data["products"]["items"]) == 10
+    assert data["countries"]["items"][0]["country"] == "United Kingdom"
+    assert len(data["trend"]["points"]) == 25  # Dec 2009 to Dec 2011 (partial)
+    assert [f["month"] for f in data["forecast"]["forecasts"]] == [
+        "Dec 2011",
+        "Jan 2012",
+        "Feb 2012",
+    ]
+
+
+def test_next_questions_after_every_tool_on_the_real_data(store):
+    from src.agent.graph import ToolStep, Turn
+    from src.tools.customers import churn_risk, customer_segments
+    from src.tools.forecasting import revenue_forecast
+    from src.tools.sales import sales_summary, sales_trend, top_performers
+    from src.ui.chat import next_questions
+
+    runs = {
+        "sales_summary": ({"period": "last_month"}, sales_summary(store, "last_month")),
+        "sales_trend": ({"period": "2011"}, sales_trend(store, "2011")),
+        "top_performers": (
+            {"category": "country", "period": "2011"},
+            top_performers(store, "country", "2011"),
+        ),
+        "customer_segments": ({}, customer_segments(store)),
+        "churn_risk": ({"top_n": 5}, churn_risk(store, top_n=5)),
+        "revenue_forecast": ({"months": 2}, revenue_forecast(store, months=2)),
+    }
+    for name, (args, result) in runs.items():
+        ideas = next_questions([("q", Turn("a", [ToolStep(name, args, result)]))])
+        assert len(ideas) == 3, name
+    trend = runs["sales_trend"][1]
+    best = next_questions([("q", Turn("a", [ToolStep("sales_trend", {}, trend)]))])[0]
+    assert best == "Which products sold best in November 2011?"

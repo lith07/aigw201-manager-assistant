@@ -13,7 +13,7 @@ filterwarnings = ["ignore::PendingDeprecationWarning:shap.*"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["notebooks"]
+extend-exclude = ["notebooks", "AIGW201 Materials-V1"]
 
 [tool.ruff.lint]
 # E/F: errors, I: import order, B: likely bugs, UP: modern Python syntax

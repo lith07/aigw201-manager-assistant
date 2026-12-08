@@ -52,8 +52,9 @@ The raw file is **not** stored in git. To run anything locally, put it in `data/
 
 ```
 AIGW201/
-├── app.py                 # Streamlit chat app (Step 8): streamlit run app.py
-├── .streamlit/config.toml # app listens on localhost only
+├── app.py                 # Streamlit app (Step 8): streamlit run app.py
+├── views/                 # the app's two pages: chat.py (assistant), dashboard.py
+├── .streamlit/config.toml # theme (light + dark); app listens on localhost only
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
 │   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
@@ -61,7 +62,8 @@ AIGW201/
 │   ├── viz.py             # shared chart style for report figures
 │   ├── tools/             # 6 functions the LLM can call: sales analysis + the 3 ML models (Step 5)
 │   ├── agent/             # LangGraph agent + memory + live evaluation (Step 7)
-│   └── ui/                # app helpers: result tables and charts, start-screen cards (Step 8)
+│   └── ui/                # app helpers: charts and tables, headline cards, follow-up
+│                          # questions, Markdown export, dashboard data, history (Step 8)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
 ├── models/                # trained .joblib models
 ├── data/                  # raw + processed data (git-ignored)
@@ -118,16 +120,29 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 3. Check the connection: `python -m src.agent.llm` should print two `OK` lines (model found, tool call works).
 4. Start the app: `streamlit run app.py` (in the activated `.venv`; without it, run `.\.venv\Scripts\python -m streamlit run app.py`), then open http://localhost:8501. The first start takes about 20 seconds (it loads the data and models and scores every active customer once).
 
-**What the app does**
+**What the app does** (two pages in the top bar: **Assistant** and **Dashboard**)
 
-- **Start screen:** four headline cards for the last full month, read straight from the data tools and the ML models (revenue and orders with their change on the month before and a 12-month line, the forecast for the current month, and the customers at high churn risk), then six starter questions to click. It works even when the language model is off.
-- **Model status:** a badge in the header says whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`).
-- **Chat with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first. Pick one to continue it (also after a restart), start a new one, or delete the open one (bin icon).
-- **Live progress:** while the model works, a status box shows each tool call as it happens, for example `top_performers(category='customer', n=5)`.
-- **"Data behind this answer" under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range), a table of the result and the raw JSON. The manager can check every figure in the answer. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
-- **Sidebar:** the conversations, and under **Language model** a **Test the connection** button (the same checks as `python -m src.agent.llm`).
-- **Look:** a light and a dark theme (Inter font, one blue accent shared with the charts) in `.streamlit/config.toml`; the menu at the top right switches between them.
+*Assistant*, laid out like a modern AI chat app:
+
+- **Start screen:** a greeting, a large chat box in the middle and three suggestions (sales last month, top customers at risk, the December forecast). After the first question the box moves to the bottom.
+- **Answers written as they come:** the answer appears word by word. While the model works, a status line names each tool call (for example *Looking up the top performers...*). **Stop** ends the answer and keeps what was written; the conversation can go on.
+- **Sources under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range), a table and the raw JSON, so the manager can check every figure. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
+- **Actions under every answer:** copy, thumbs up or down, and the time the answer took. The last answer also has **Retry** (ask again) and **Edit** (change the question and ask again).
+- **Suggested next questions:** three follow-ups built from the last answer's tool results (for example, after a ranking of countries, how the second country did compared with the year before).
+- **Conversations with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first, with a search box (searches titles, questions and answers). **New chat** (Ctrl+Shift+O) starts a new one. The **...** menu of a conversation renames it, downloads it as Markdown, **sends it to an analyst** (a Markdown file with a note and the tool call behind every answer, for when a question needs a person) or deletes it.
+- **Model status:** a badge shows whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`). Under **Language model** in the sidebar, **Test the connection** runs the same checks as `python -m src.agent.llm`.
 - **Server off:** if the Kaggle notebook is not running, the app says what to do, and the conversation keeps a short note instead of an answer.
+
+*Dashboard*, which needs no language model:
+
+- Four headline cards for the last full month (revenue and orders with their change on the month before and a 12-month line, the forecast for the current month, and the customers at high churn risk).
+- The monthly revenue trend; top products and countries (with a switch to leave out the UK); customer segments and the revenue forecast (ML models); tables of the top customers and of the customers most at risk of leaving (ML model). A period picker sets the rankings' period.
+- Every panel has an **Ask** button that opens a new conversation with a question about it.
+
+*Both*:
+
+- **Look:** a light and a dark theme (Inter font, one blue accent shared with the charts, frosted-glass cards) in `.streamlit/config.toml`; the menu at the top right switches between them.
+- **Feedback for the report:** thumbs up and down, with the question and answer, are kept in `data/memory.sqlite` (table `answer_ratings`), next to the conversation names and answer times (`src/ui/history.py`).
 - **Privacy:** the app listens on `localhost` only (`.streamlit/config.toml`), and it shows only the start of the ngrok address, so screenshots for the report do not reveal it.
 
 Security: ngrok refuses any request without `Authorization: Bearer <OLLAMA_API_TOKEN>` before it reaches Kaggle, and Ollama itself only listens on `127.0.0.1` inside the notebook. Stop the Kaggle session after the demo to save GPU quota (about 30 hours a week).

@@ -225,3 +225,103 @@ def test_saved_conversations_are_listed_most_recent_first(tmp_path):
     assert graph.thread_ids(checkpointer) == ["first", "second"]
     checkpointer.delete_thread("first")
     assert graph.thread_ids(checkpointer) == ["second"]
+
+
+class StreamingLLM(ScriptedLLM):
+    """Streams like ChatOllama: text word by word, a tool call in one piece."""
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        import json
+        import re
+
+        from langchain_core.messages import AIMessageChunk
+        from langchain_core.outputs import ChatGenerationChunk
+
+        message = self._generate(messages, stop=stop, **kwargs).generations[0].message
+        if message.tool_calls:
+            chunks = [
+                {"name": c["name"], "args": json.dumps(c["args"]), "id": c["id"], "index": i}
+                for i, c in enumerate(message.tool_calls)
+            ]
+            yield ChatGenerationChunk(message=AIMessageChunk(content="", tool_call_chunks=chunks))
+            return
+        for word in re.split(r"(\s)", message.content):
+            yield ChatGenerationChunk(message=AIMessageChunk(content=word))
+
+
+def streaming_agent(replies, checkpointer=None):
+    llm = StreamingLLM(messages=iter(replies), seen=[])
+    return build_agent(llm=llm, tools=[sales_summary], checkpointer=checkpointer, prompt="RULES")
+
+
+def test_the_answer_arrives_word_by_word(tmp_path):
+    agent = streaming_agent(
+        [tool_call("last_month"), AIMessage("Sales were £1.44M last month.")],
+        make_checkpointer(tmp_path / "memory.sqlite"),
+    )
+    tokens = []
+    turn = ask(agent, "Sales last month?", "s1", on_token=tokens.append)
+    assert "".join(tokens) == "Sales were £1.44M last month." and len(tokens) > 5
+    assert turn.answer == "Sales were £1.44M last month."
+    assert [s.name for s in turn.steps] == ["sales_summary"]  # tool calls still work
+
+
+class StopPressed(BaseException):
+    """Stands in for Streamlit's stop/rerun signal, which is not an Exception either."""
+
+
+def test_stopping_keeps_what_was_written(tmp_path):
+    agent = streaming_agent(
+        [AIMessage("Sales were £1.44M last month, up 34%."), AIMessage("Hello!")],
+        make_checkpointer(tmp_path / "memory.sqlite"),
+    )
+    tokens = []
+
+    def stop_after_four_words(text):
+        tokens.append(text)
+        if len(tokens) == 7:
+            raise StopPressed
+
+    with pytest.raises(StopPressed):
+        ask(agent, "Sales last month?", "s2", on_token=stop_after_four_words)
+    [(_, turn)] = graph.conversation(agent, "s2")
+    assert turn.answer == f"Sales were £1.44M last\n\n{graph.STOPPED}"
+    assert ask(agent, "Hi", "s2").answer == "Hello!"  # the conversation goes on
+
+
+def test_stopping_between_a_call_and_its_result_closes_the_call(tmp_path):
+    agent = streaming_agent(
+        [tool_call("last_month"), AIMessage("Hello again!")],
+        make_checkpointer(tmp_path / "memory.sqlite"),
+    )
+
+    def stop(message):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            raise StopPressed
+
+    with pytest.raises(StopPressed):
+        ask(agent, "Sales last month?", "s3", on_message=stop)
+    messages = agent.get_state(graph.thread_config("s3")).values["messages"]
+    assert [type(m).__name__ for m in messages] == [
+        "HumanMessage", "AIMessage", "ToolMessage", "AIMessage"
+    ]  # fmt: skip
+    assert messages[2].content == graph.NOT_RUN and messages[3].content == graph.STOPPED
+
+
+def test_forgetting_the_last_turn_lets_it_be_asked_again(tmp_path):
+    agent, _ = make_agent(
+        [AIMessage("one"), tool_call("last_month"), AIMessage("two"), AIMessage("two, again")],
+        make_checkpointer(tmp_path / "memory.sqlite"),
+    )
+    ask(agent, "first", "f1")
+    ask(agent, "second", "f1")
+    assert graph.forget_last_turn(agent, "f1") == "second"
+    assert [q for q, _ in graph.conversation(agent, "f1")] == ["first"]
+    ask(agent, "second", "f1")
+    assert [t.answer for _, t in graph.conversation(agent, "f1")] == ["one", "two, again"]
+    # The only question of a conversation can go too.
+    agent2, _ = make_agent([AIMessage("x")], make_checkpointer(tmp_path / "other.sqlite"))
+    ask(agent2, "only", "f2")
+    assert graph.forget_last_turn(agent2, "f2") == "only"
+    assert graph.conversation(agent2, "f2") == []
+    assert graph.forget_last_turn(agent2, "f2") is None

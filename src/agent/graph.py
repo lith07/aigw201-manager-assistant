@@ -22,15 +22,23 @@ from pathlib import Path
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    BaseMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.messages.utils import count_tokens_approximately, trim_messages
 from langchain_core.tools import BaseTool
 from langchain_ollama import ChatOllama
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.errors import GraphRecursionError
-from langgraph.graph import START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.prebuilt import ToolNode
 
 from src.agent.llm import client_kwargs
 from src.agent.prompts import system_prompt
@@ -45,6 +53,8 @@ GAVE_UP = (
     "Could you ask it in a simpler or more specific way?"
 )
 NO_ANSWER = "(No answer: the language model server could not be reached.)"
+STOPPED = "(Stopped before the answer was finished.)"
+NOT_RUN = "Not run: the answer was stopped first."
 
 
 def make_llm(settings: Settings | None = None) -> ChatOllama:
@@ -99,12 +109,18 @@ def build_agent(
         history = trim_history(state["messages"])
         return {"messages": [model.invoke([SystemMessage(prompt), *history])]}
 
+    def route(state: MessagesState) -> str:
+        """Tool calls -> "tools", else the answer is done. (LangGraph's tools_condition, but
+        an empty conversation, after Retry removed its only question, is fine too.)"""
+        last = state["messages"][-1] if state["messages"] else None
+        return "tools" if isinstance(last, AIMessage) and last.tool_calls else END
+
     graph = StateGraph(MessagesState)
     graph.add_node("agent", agent)
     # handle_tool_errors: a failing tool returns an error message to the LLM instead of crashing.
     graph.add_node("tools", ToolNode(tools, handle_tool_errors=True))
     graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", tools_condition)  # tool calls -> "tools", else END
+    graph.add_conditional_edges("agent", route, ["tools", END])
     graph.add_edge("tools", "agent")
     return graph.compile(checkpointer=checkpointer)
 
@@ -167,40 +183,93 @@ def thread_config(thread_id: str) -> dict:
     return {"configurable": {"thread_id": thread_id}, "recursion_limit": MAX_STEPS}
 
 
+def _unanswered_calls(messages: list[BaseMessage]) -> list[dict]:
+    """Tool calls after the last question that have no result yet."""
+    starts = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    turn = messages[starts[-1] :] if starts else messages
+    answered = {m.tool_call_id for m in turn if isinstance(m, ToolMessage)}
+    calls = [c for m in turn if isinstance(m, AIMessage) for c in m.tool_calls]
+    return [c for c in calls if c["id"] not in answered]
+
+
 def ask(
     agent,
     question: str,
     thread_id: str = "default",
     on_message: Callable[[BaseMessage], None] | None = None,
+    on_token: Callable[[str], None] | None = None,
 ) -> Turn:
     """Send one question in a conversation thread and return the answer with its tool steps.
 
     on_message is called with each new message as soon as it exists (a tool call, a tool
-    result, the answer), so the app can show progress while the model works.
+    result, the answer), so the app can show progress while the model works. on_token is
+    called with each piece of text the LLM writes, so the app can show the answer as it is
+    written.
     If the LLM server fails, a short note is saved as the answer (the conversation stays
-    question/answer/question...) and the error is raised for the caller to explain.
+    question/answer/question...) and the error is raised for the caller to explain. If the run
+    is stopped (the app's Stop button, Ctrl+C), the text written so far is saved with a note.
     """
     config = thread_config(thread_id)
     messages: list[BaseMessage] = [HumanMessage(question)]
+    written: list[str] = []  # the text of the LLM reply being written now
 
     def finish_with(text: str) -> None:
-        messages.append(AIMessage(text))
+        saved = agent.get_state(config).values.get("messages", []) if agent.checkpointer else []
+        # A stop between a tool call and its result would leave a call without an answer,
+        # which the LLM cannot read next time: close it with a short note.
+        notes = [
+            ToolMessage(NOT_RUN, tool_call_id=call["id"], name=call["name"])
+            for call in _unanswered_calls(saved or messages)
+        ]
+        messages.extend([*notes, AIMessage(text)])
         if agent.checkpointer:  # keep the saved conversation the same as what was shown
-            agent.update_state(config, {"messages": [messages[-1]]})
+            agent.update_state(config, {"messages": [*notes, messages[-1]]}, as_node="agent")
 
+    modes = ["updates", "messages"] if on_token else ["updates"]
+    stream = agent.stream({"messages": messages[:1]}, config, stream_mode=modes)
     try:
-        for update in agent.stream({"messages": messages[:1]}, config, stream_mode="updates"):
-            for change in update.values():
+        for mode, chunk in stream:  # a list of modes: LangGraph yields (mode, chunk) pairs
+            if mode == "messages":
+                piece, meta = chunk
+                if isinstance(piece, AIMessageChunk) and meta.get("langgraph_node") == "agent":
+                    text = str(piece.text)
+                    if text:
+                        written.append(text)
+                        on_token(text)
+                continue
+            for change in chunk.values():
                 for message in (change or {}).get("messages", []):
+                    written.clear()  # that reply is complete; the next one starts empty
                     messages.append(message)
                     if on_message:
                         on_message(message)
     except GraphRecursionError:
         finish_with(GAVE_UP)
     except Exception:
+        stream.close()
         finish_with(NO_ANSWER)
         raise
+    except BaseException:  # stopped by the user: keep what was already written
+        stream.close()
+        so_far = "".join(written).strip()
+        finish_with(f"{so_far}\n\n{STOPPED}" if so_far else STOPPED)
+        raise
     return latest_turn(messages)
+
+
+def forget_last_turn(agent, thread_id: str) -> str | None:
+    """Remove the last question and everything after it, so it can be asked again (the app's
+    Retry and Edit buttons). Returns that question, or None for an empty conversation."""
+    config = thread_config(thread_id)
+    messages = agent.get_state(config).values.get("messages", [])
+    starts = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    if not starts:
+        return None
+    removed = messages[starts[-1] :]
+    agent.update_state(
+        config, {"messages": [RemoveMessage(id=m.id) for m in removed]}, as_node="agent"
+    )
+    return str(removed[0].content)
 
 
 # --- the list of saved conversations (for the app's sidebar) --------------------------------
