@@ -328,16 +328,17 @@ If pip ever has to change a loaded library, the notebook stops with a clear "res
 
 ## 12. The report (PDF)
 
-The coursework is submitted as one PDF of at most 5 MB, with selectable code. It is built from:
+The coursework is submitted as one PDF of at most 5 MB, with selectable code. After the cover, a "Submission checklist" page maps each item of the brief to its page, and the PDF has the three parts the brief asks for:
 
-- `report/report.md`: the report text. The block at the top holds the cover page (name, student ID, class, lecturer, date) and the shared model link; fill these in before the final build.
-- `report/figures/` and `report/screenshots/`: the figures from the Kaggle notebooks, the architecture diagram (`00_architecture.svg`) and screenshots of the app with the live model.
-- `report/agent_eval.json`: the final evaluation, printed as Appendix A (every question, tool call and answer).
-- All source and configuration files, printed as Appendix B.
+- **Part 1: Project Report (ReadMe)**, from `report/report.md`, with the figures from the Kaggle notebooks, the architecture diagram (`report/figures/00_architecture.svg`), screenshots of the app with the live model, and Appendix A: every question, tool call and answer of the final evaluation (`report/agent_eval.json`).
+- **Part 2: Trained Model Artifact**: the shared link to the models, the model files with their sizes and SHA-256 checksums, and how to load them.
+- **Part 3: Project Code Repository**: this README and every configuration file, notebook, Python module and test, with a file index.
+
+The block at the top of `report/report.md` holds the cover page (name, student ID, class, lecturer, date) and the shared model link; fill these in before the final build.
 
 ```powershell
-python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 160 pages, 2.3 MB)
+python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 180 pages, 2.4 MB)
 python report/build_pdf.py --html   # only report/build/report.html, to check in a browser
 ```
 
-`build_pdf.py` converts the small part of Markdown that the report uses (no extra library needed), highlights the code with Pygments, and prints the page with Microsoft Edge (or Chrome) in headless mode. PDF tagging is turned off because it made the file 12 MB; the text stays selectable. The script stops if a source file is missing from the appendix or if the PDF is larger than 5 MB, and it lists the cover fields that still need filling in.
+`build_pdf.py` converts the small part of Markdown that the report uses (no extra library needed), highlights the code with Pygments, and prints the page with Microsoft Edge (or Chrome) in headless mode. It prints twice: the page numbers in the contents, the checklist and the file index are read back from the first PDF. PDF tagging is turned off because it made the file 12 MB; the text stays selectable. The script stops if a source file is missing from Part 3 or if the PDF is larger than 5 MB, and it lists the cover fields that still need filling in.

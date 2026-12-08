@@ -16,6 +16,29 @@ model_link: [Shared link to the trained models, to be added]
 **Key results.** Churn model: ROC-AUC 0.77 and recall 0.92 on a later month the model never saw. Segmentation: 4 segments (silhouette 0.36); the 20% of customers called "Champions" bring 73% of revenue. In a live test with 17 manager questions, the chatbot chose the right tools and arguments 17 times out of 17, and 16 of the 17 answers used only figures returned by the tools (the 17th rounded £460.48 to £460.50). 157 automated tests pass.
 :::
 
+:::checklist
+## Submission checklist
+
+This PDF is the whole submission. It has three parts, one for each item the coursework brief asks for. The table follows the order of the brief and gives the page where each item starts.
+
+| Required by the brief | Where it is in this PDF | Page |
+|---|---|---:|
+| **Project Code Repository**: all source code (Python, configuration files, etc.) | **Part 3**: the README, every configuration file, notebook, Python module and test, with a file index | {{page:part-3}} |
+| **Trained Model Artifact**: the saved, trained ML model files (shared link) | **Part 2**: the shared link, the model files with their checksums, and how to load them | {{page:part-2}} |
+| **Project Report / ReadMe File**, which details: | **Part 1**: the report | {{page:part-1}} |
+| ↳ the chosen dataset and its justification | Section 3 | {{page:sec-dataset}} |
+| ↳ the complete data pipeline steps | Section 4 | {{page:sec-pipeline}} |
+| ↳ the ML models, their hyperparameters and evaluation results | Section 5 | {{page:sec-models}} |
+| ↳ how the function calling / tool use feature is implemented | Section 7 | {{page:sec-function-calling}} |
+| ↳ instructions for running the entire system | Section 10 | {{page:sec-run}} |
+
+**Shared link to the trained models:** {{model_link}}
+
+Section 1.3 also maps every marking criterion to the section that covers it, and Appendix A gives every answer of the chatbot's live evaluation.
+:::
+
+# Part 1: Project Report (ReadMe) {#part-1}
+
 ## 1. Introduction
 
 ### 1.1 Scenario and requirements
@@ -55,7 +78,7 @@ Table: Marking scheme and the sections of this report that cover it {#tab-criter
 | 3.1 Function calling logic | 15 | Six typed tools with descriptions and JSON schemas; the LLM chooses | 7.1 to 7.3 |
 | 3.2 Tool integration | 15 | Tools run the models and pass JSON back to the LLM; live evaluation | 7.4, 7.5 |
 | 4.1 Project report | 10 | This report | all |
-| 4.2 Code quality and README | 5 | Typed, documented modules, ruff, 157 tests, README, demo GIF | 9, Appendix B |
+| 4.2 Code quality and README | 5 | Typed, documented modules, ruff, 157 tests, README, demo GIF | 9, Part 3 |
 
 ### 1.4 AI techniques used
 
@@ -105,7 +128,7 @@ Table: Main components and libraries (exact versions are pinned in requirements.
 6. Back to step 3: the model reads the result and either calls another tool or writes the answer. The answer is streamed to the app word by word.
 7. The app shows the answer with its "Sources" (each tool call with a chart, a table and the raw JSON), and the conversation is saved in SQLite.
 
-## 3. Dataset
+## 3. Dataset {#sec-dataset}
 
 ### 3.1 Online Retail II
 
@@ -177,7 +200,7 @@ Table: Data quality checks on the raw data (1,067,371 lines) {#tab-quality}
 
 ![Churn rate by days since the last purchase, at the 1 September 2011 cutoff.](figures/09_churn_by_recency.png){#fig-churn-recency width=80%}
 
-## 4. Data pipeline
+## 4. Data pipeline {#sec-pipeline}
 
 ### 4.1 Overview
 
@@ -264,7 +287,7 @@ These transformers are scikit-learn objects placed **inside each model's Pipelin
 
 Each stage is a set of small functions with docstrings and type hints. `tests/test_pipeline.py` checks them on hand-made rows whose answers were worked out by hand: for example, that a cancellation removes exactly the purchase it reverses, and that churn features ignore purchases after the cutoff. `tests/test_tools_real_data.py` checks that the tools agree with the pipeline's outputs and with the Kaggle training run on the real data.
 
-## 5. Machine-learning models
+## 5. Machine-learning models {#sec-models}
 
 All three models are trained in `notebooks/02_train_models.ipynb` on Kaggle. The notebook clones this project's code, runs the pipeline, trains and evaluates the models, and saves the models, `metrics.json` and figures 11 to 19. The model code itself is in `src/models/`.
 
@@ -375,22 +398,9 @@ Table: Backtest of the revenue forecast (absolute percentage error) {#tab-backte
 
 **Honest conclusion.** The model and the baseline are tied (MAPE 6.7% against 6.5%). The model wins in November and the baseline in September and October. With two years of history, "the same month last year" is very hard to beat. The model was kept because it can do what the baseline cannot: finish a month that has already started. December 2011 = £445K already sold + £508K expected = **£953K**; January 2012 = **£626K**. So that the chatbot never presents one exact number, the forecast tool adds a likely range: the 6.7% average backtest error applied to the days still to come, which gives £919K to £987K for December 2011.
 
-### 5.4 Saved models and the shared link
+### 5.4 Saved models
 
-Each model is saved with `joblib` as a dictionary that holds the fitted scikit-learn Pipeline (preprocessing and model together) and its metadata: segment names, the chosen churn model's name and metrics, the date the forecast was trained to and its backtest. `models/metrics.json` keeps all numbers above, the library versions and the code commit of the training run.
-
-Table: Trained model files {#tab-model-files}
-
-| File | Contents | Used by |
-|---|---|---|
-| `models/segmentation.joblib` | log1p + StandardScaler + KMeans (k = 4), segment names, profile | `customer_segments`, `top_performers` |
-| `models/churn_model.joblib` | log1p + StandardScaler + XGBoost, test metrics | `churn_risk`, `top_performers` |
-| `models/forecast_model.joblib` | one-hot calendar features + PoissonRegressor, backtest | `revenue_forecast` |
-| `models/metrics.json` | every metric, library versions, code commit | report, tests |
-
-**Shared link to the trained models:** {{model_link}}
-
-Kaggle and the laptop use the same versions of pandas, scikit-learn, XGBoost, SHAP and joblib (pinned in `requirements.txt`), so the files load without errors. `tests/test_tools_real_data.py` loads the saved models and checks them against `metrics.json`.
+Each model is saved with `joblib` as a dictionary that holds the fitted scikit-learn Pipeline (preprocessing and model together) and its metadata: segment names, the chosen churn model's name and metrics, the date the forecast was trained to and its backtest. `models/metrics.json` keeps all numbers above, the library versions and the code commit of the training run. The files, the shared link and how to load them are in **Part 2: Trained Model Artifact** (page {{page:part-2}}).
 
 ## 6. The chatbot (Task 1)
 
@@ -443,7 +453,7 @@ Examples from the live evaluation (all answers are in Appendix A):
 - **Typos.** "How did Germny do in 2011?" is understood: the model calls `sales_summary(country="Germany", period="2011")`. Had it passed the typo on, the tool would have answered "Unknown country 'Germny'. Did you mean: Germany?", so that the model could try again.
 - **General questions.** "In one sentence, what does customer churn mean?" is answered directly, without a tool.
 
-## 7. Function calling (Task 3)
+## 7. Function calling (Task 3) {#sec-function-calling}
 
 ### 7.1 Tool definitions
 
@@ -630,7 +640,7 @@ Table: Automated tests {#tab-tests}
 
 **Reproducibility.** Library versions are pinned. The Kaggle notebooks install the same versions as the laptop, record them in `metrics.json` together with the code commit, and the models are trained with fixed random seeds.
 
-## 10. How to run the system
+## 10. How to run the system {#sec-run}
 
 **One-time setup on the laptop** (Windows, Python 3.11):
 
@@ -642,7 +652,7 @@ copy .env.example .env
 pytest
 ```
 
-**Data and models.** Put the Online Retail II CSV in `data/raw/` and run `python -m src.pipeline.run`, or unzip the outputs of the training notebook (`data/processed/` and `models/`) into the project folder. The trained models are also available at the shared link in Section 5.4.
+**Data and models.** Put the Online Retail II CSV in `data/raw/` and run `python -m src.pipeline.run`, or unzip the outputs of the training notebook (`data/processed/` and `models/`) into the project folder. The trained models are also available at the shared link in Part 2.
 
 **Training (optional, on Kaggle).** Import `notebooks/01_eda.ipynb` and `notebooks/02_train_models.ipynb` into Kaggle, add the dataset "Online Retail II UCI" as input and choose Run All. Notebook 02 writes `aigw201_outputs.zip` with the models, metrics and figures.
 
@@ -690,3 +700,105 @@ Then open http://localhost:8501. The terminal chat `python -m src.agent` and the
 ### Use of AI tools
 
 I used Claude Code (Anthropic) as an AI programming assistant during this project. It helped me plan the steps, write and review the code, tests and documentation, and draft this report. I chose the scenario, the dataset and the models, ran every notebook on Kaggle, ran the app and the evaluation with the live model, and checked the results reported here.
+
+<!-- appendix-a -->
+
+# Part 2: Trained Model Artifact {#part-2}
+
+:::link-box
+**Shared link to the trained models:** {{model_link}}
+:::
+
+The three models were trained on Kaggle with `notebooks/02_train_models.ipynb` (Section 5, code commit `55944d3`) and saved with `joblib`. The shared folder holds the files in @tab-model-files. The same files are in the project's `models/` folder, where the app loads them. The checksums show that a downloaded file is the one described here: on Windows run `Get-FileHash <file>`, on Linux `sha256sum <file>`.
+
+Table: The trained model files at the shared link {#tab-model-files}
+
+{{model_files}}
+
+## The three models {#model-summary}
+
+Table: Each saved model, its chosen hyperparameters and its results {#tab-model-summary}
+
+| Model | Algorithm and chosen hyperparameters | Results | Details |
+|---|---|---|---|
+| Customer segmentation | log1p + StandardScaler + KMeans with k = 4 (k tried from 2 to 8, chosen among 3 to 6 by silhouette) | Silhouette 0.363. Segments: Champions, At-risk big spenders, Promising newcomers, Hibernating | Section 5.1 |
+| Churn classification | log1p + StandardScaler + XGBoost: 200 trees, `max_depth` 3, `learning_rate` 0.05, `subsample` 0.8, threshold 0.5. Chosen over Logistic Regression and Random Forest by 5-fold cross-validated ROC-AUC | CV ROC-AUC 0.790. On the unseen test snapshot: ROC-AUC 0.767, recall 0.922, precision 0.623, F1 0.744 | Section 5.2 |
+| Revenue forecast | Poisson regression on daily revenue with trend, weekday, month and Christmas-break features | Backtest MAPE 6.7% (seasonal naive 6.5%). December 2011: £953K; January 2012: £626K | Section 5.3 |
+
+## What is inside each file {#model-file-contents}
+
+Each `.joblib` file holds a Python dictionary: the fitted scikit-learn Pipeline under `model` (preprocessing and model together, so raw features go straight in) and the metadata the chatbot's tools need.
+
+Table: Keys of the saved dictionaries {#tab-model-keys}
+
+| File | Keys |
+|---|---|
+| `segmentation.joblib` | `model`, `segment_names` (cluster number to name), `k`, `silhouette`, `profile` (averages of each segment) |
+| `churn_model.joblib` | `model`, `model_name` ("XGBoost"), `features` (the 9 input columns), `threshold`, `lookback_days`, `horizon_days`, `best_params`, `test_cutoff`, `test_metrics`, `top_features` (mean SHAP values) |
+| `forecast_model.joblib` | `model`, `trained_until`, `backtest`, `mape_model`, `mape_seasonal_naive`, `upcoming` (the forecast table) |
+
+## How to load and use them {#load-models}
+
+Load the files with the library versions they were trained with: pandas 2.3.3, scikit-learn 1.9.1, xgboost 3.2.0 and joblib 1.6.0, all pinned in `requirements.txt` (Kaggle used numpy 2.1.3; numpy 2.4.6 on the laptop loads them too). The code below runs from the project folder after the data pipeline. It gives every customer a segment and a churn probability, and reads the revenue forecast:
+
+```python
+import joblib
+import pandas as pd
+
+from src.models.segmentation import assign_segments
+from src.pipeline.features import build_churn_features, build_rfm, reference_date
+
+sales = pd.read_parquet("data/processed/transactions.parquet")  # output of the pipeline
+today = reference_date(sales)  # 2011-12-10, the day after the last sale
+
+segmentation = joblib.load("models/segmentation.joblib")
+segments = assign_segments(segmentation, build_rfm(sales))  # Champions: 1,168 customers, ...
+
+churn = joblib.load("models/churn_model.joblib")
+features = build_churn_features(sales, today)  # 4,250 customers active in the last year
+features["churn_probability"] = churn["model"].predict_proba(features[churn["features"]])[:, 1]
+
+forecast = joblib.load("models/forecast_model.joblib")
+print(forecast["upcoming"])  # December 2011: £953,386; January 2012: £625,883
+```
+
+The chatbot's tools do the same in `src/tools/store.py` (Part 3), which loads the models once when the app starts. `tests/test_tools_real_data.py` loads the saved files and checks their results against `models/metrics.json`.
+
+# Part 3: Project Code Repository {#part-3}
+
+This part is the project's code repository as submitted: every configuration file, notebook, Python module and test, printed in full so the code can be read and copied from this PDF. It starts with the repository's README, which explains the setup and every step. The secrets file (`.env`) and the data are not part of the repository: `.env.example` lists the settings, and Section 10 explains how to get the data.
+
+## Repository structure {#repo-structure}
+
+```text
+AIGW201/
+├── README.md               # setup, how to run, every step and its results
+├── requirements.txt        # app libraries, pinned; requirements-dev.txt adds the test tools
+├── pyproject.toml          # ruff and pytest settings
+├── .env.example            # template for .env (the real .env holds secrets and is not shared)
+├── .streamlit/config.toml  # app theme; the app listens on localhost only
+├── app.py                  # Streamlit entry point: streamlit run app.py
+├── views/                  # the app's two pages: chat.py (assistant), dashboard.py
+├── notebooks/              # Kaggle notebooks: 01 EDA, 02 model training, 03 Ollama server
+├── src/
+│   ├── config.py           # settings from .env
+│   ├── pipeline/           # data pipeline: ingest, clean, features, transform, run
+│   ├── models/             # segmentation, churn, forecast; save and load
+│   ├── tools/              # the six tools the language model can call
+│   ├── agent/              # LangGraph agent, system prompt, Ollama connection, evaluation
+│   ├── ui/                 # app helpers: charts, tables, history, dashboard data
+│   └── viz.py              # chart style of the report figures
+├── tests/                  # 157 pytest tests
+├── models/                 # the trained models (Part 2)
+├── data/                   # raw and processed data (not in the repository, see Section 10)
+└── report/                 # this report: report.md, build_pdf.py, style.css, figures,
+                            # screenshots, evaluation results, demo GIF
+```
+
+## File index {#file-index}
+
+Table: Every file in this part, with the page where it starts {#tab-file-index}
+
+{{file_index}}
+
+<!-- source-code -->

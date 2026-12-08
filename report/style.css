@@ -62,21 +62,54 @@ body {
 
 /* --- table of contents -------------------------------------------------------------------- */
 
-nav.toc { break-after: page; font-size: 9.6pt; line-height: 1.3; }
+nav.toc { break-after: page; font-size: 9.4pt; line-height: 1.28; }
 nav.toc ol { list-style: none; padding-left: 0; margin: 0; columns: 2; column-gap: 10mm; }
 nav.toc li.h2, nav.toc li.h1 { break-after: avoid; }
-nav.toc li { margin: 0.5mm 0; }
-nav.toc li.h2 { margin-top: 1.6mm; }
-nav.toc li.h3 { padding-left: 7mm; font-size: 9pt; margin: 0.2mm 0; color: var(--ink-soft); }
-nav.toc li.h1 { margin-top: 3.5mm; font-weight: 600; }
+nav.toc li { margin: 0.4mm 0; display: flex; gap: 2mm; break-inside: avoid; }
+nav.toc li > a:first-child { flex: 1; }
+nav.toc li.h2 { margin-top: 1.3mm; }
+nav.toc li.h3 { padding-left: 6mm; font-size: 8.8pt; margin: 0.1mm 0; }
+nav.toc li.h3 a { color: var(--ink-soft); }
+nav.toc li.h1 { margin-top: 3.5mm; font-weight: 600; font-size: 10.4pt; }
+nav.toc li.h1 a { color: var(--accent); }
+nav.toc li.h1:first-child { margin-top: 0; }
 nav.toc li.h1 + li.h2 { margin-top: 0.8mm; }
 nav.toc a { color: var(--ink); text-decoration: none; }
+nav.toc a.pg { flex: none; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+/* --- submission checklist (page 2) --------------------------------------------------------- */
+
+section.checklist { break-after: page; }
+section.checklist h2 { margin-top: 0; }
+section.checklist table { font-size: 9.8pt; margin: 3mm 0 5mm; }
+section.checklist td { padding: 2mm 2.5mm; }
+section.checklist td:last-child, section.checklist th:last-child { white-space: nowrap; }
+a.pageref { color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* Part 3 file index: compact, with a shaded row for each group of files */
+#tab-file-index + table { font-size: 8.4pt; }
+#tab-file-index + table td { padding: 0.7mm 2mm; }
+#tab-file-index + table tr:has(> td:nth-child(2):empty) td {
+  background: var(--panel);
+  padding-top: 1.2mm;
+  padding-bottom: 1.2mm;
+}
+.link-box {
+  border: 1.5px solid var(--accent);
+  border-radius: 4px;
+  background: var(--panel);
+  padding: 4mm 5mm;
+  margin: 0 0 5mm;
+  font-size: 11pt;
+}
+.link-box p { margin: 0; }
 
 /* --- headings and text ------------------------------------------------------------------ */
 
 h1, h2, h3, h4 { line-height: 1.25; break-after: avoid; color: var(--ink); }
 h1 { font-size: 19pt; margin: 0 0 5mm; padding-bottom: 2mm; border-bottom: 2px solid var(--accent); }
-h1.part { break-before: page; }
+h1.part { break-before: page; font-size: 21pt; color: var(--accent); }
+h1.part + h2.section { break-before: auto; }  /* the part title and its first section share a page */
 h2 { font-size: 15pt; margin: 0 0 3mm; padding-bottom: 1.5mm; border-bottom: 1px solid var(--line); }
 h2.section { break-before: page; }
 h3 { font-size: 12pt; margin: 6mm 0 2mm; }
@@ -119,7 +152,7 @@ thead { display: table-header-group; }
 tr { break-inside: avoid; }
 th, td { border-bottom: 1px solid var(--line); padding: 1.2mm 2mm; vertical-align: top; }
 th { background: var(--panel); text-align: left; font-weight: 600; border-bottom: 1px solid #c4cad3; }
-td.r, th.r { text-align: right; }
+td.r, th.r { text-align: right; white-space: nowrap; }
 td.c, th.c { text-align: center; }
 .caption {
   font-size: 8.8pt;
@@ -157,7 +190,7 @@ pre, .highlight pre {
 }
 .body-code.keep .highlight, .body-code.keep pre.plain { break-inside: avoid; }
 
-/* Appendix listings: smaller, allowed to run across pages */
+/* Part 3 listings: smaller, allowed to run across pages */
 .listing .highlight { padding: 1.5mm 2.5mm; background: #fafbfc; }
 .listing pre { font-size: 7.5pt; line-height: 1.28; }
 .listing h3 { font-family: Consolas, "Cascadia Mono", monospace; font-size: 10pt; margin: 5mm 0 1.5mm; }
@@ -173,7 +206,7 @@ pre, .highlight pre {
 .nb-md table { font-size: 8pt; }
 .nb-cell-label { font: 7.5pt Consolas, monospace; color: #8a8f98; margin: 0 0 0.5mm; }
 
-/* --- evaluation transcript (appendix B) --------------------------------------------------- */
+/* --- evaluation transcript (Appendix A) --------------------------------------------------- */
 
 .qa { border: 1px solid var(--line); border-radius: 3px; padding: 2.5mm 3.5mm; margin: 0 0 3mm; break-inside: avoid; }
 .qa .q { font-weight: 600; margin-bottom: 1.5mm; }

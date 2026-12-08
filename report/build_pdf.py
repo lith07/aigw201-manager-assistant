@@ -3,16 +3,22 @@
     python report/build_pdf.py          # writes report/AIGW201_report.pdf
     python report/build_pdf.py --html   # only report/build/report.html, to check in a browser
 
+The PDF has the three parts the brief asks for: Part 1 the report (ReadMe), Part 2 the trained
+model artifact (shared link, files, checksums) and Part 3 the code repository (every file).
+
 The report is written in a small part of Markdown, converted here so that no extra library is
-needed: headings, paragraphs, bullet and numbered lists, tables, code blocks, notes (> ...),
-figures (![caption](path){#fig-id width=80%}), numbered references (@fig-id, @tab-id) and
-boxes (:::name ... :::). Microsoft Edge (or Google Chrome) then prints the HTML to PDF in
-headless mode, so all text, including the code in the appendix, stays selectable.
+needed: headings (with an optional {#id}), paragraphs, bullet and numbered lists, tables, code
+blocks, notes (> ...), figures (![caption](path){#fig-id width=80%}), numbered references
+(@fig-id, @tab-id), page numbers ({{page:id}}) and boxes (:::name ... :::). Microsoft Edge (or
+Google Chrome) then prints the HTML to PDF in headless mode, so all text, including the code,
+stays selectable. Page numbers are read back from the printed PDF, so it is printed twice.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
+import hashlib
 import html
 import json
 import re
@@ -39,9 +45,10 @@ BROWSERS = [
     Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
 ]
 
-# Appendix B: every source and configuration file, in the order a reader meets them.
+# Part 3: every source and configuration file, in the order a reader meets them.
 # A pattern with * is expanded and sorted.
 LISTING: list[tuple[str, list[str]]] = [
+    ("Repository README", ["README.md"]),
     (
         "Configuration",
         [
@@ -127,12 +134,55 @@ LISTING: list[tuple[str, list[str]]] = [
     ("Automated tests", ["tests/*.py"]),
     ("Report builder", ["report/build_pdf.py", "report/style.css"]),
 ]
-# Folders whose Python files must all appear in Appendix B (checked at build time).
+# Folders whose Python files must all appear in Part 3 (checked at build time).
 CODE_FOLDERS = ["src", "views", "tests", "report"]
 
-LEXERS = {".py": "python", ".toml": "toml", ".css": "css", ".example": "bash", ".json": "json"}
+# What a file is for, in the file index of Part 3 (Python files use their docstring instead).
+FILE_PURPOSES = {
+    "README.md": "The repository's README: setup, how to run, every step and its results",
+    "requirements.txt": "The libraries the app needs, with pinned versions",
+    "requirements-dev.txt": "requirements.txt plus pytest, ruff and ipykernel",
+    "pyproject.toml": "Project settings for ruff and pytest",
+    ".env.example": "Template for the .env file: every setting, no secrets",
+    ".streamlit/config.toml": "Streamlit theme (light and dark); the app listens on localhost only",
+    ".gitignore": "Files kept out of git: secrets, data, build output",
+    "report/style.css": "Print style of this PDF",
+}
+
+# Part 2: the trained model files at the shared link.
+MODELS_DIR = ROOT / "models"
+MODEL_FILES = {  # file: (what it holds, which tools use it)
+    "segmentation.joblib": (
+        "log1p + StandardScaler + KMeans (k = 4), segment names and profiles",
+        "`customer_segments`, `top_performers`",
+    ),
+    "churn_model.joblib": (
+        "log1p + StandardScaler + XGBoost, its 9 features, threshold, test metrics",
+        "`churn_risk`, `top_performers`",
+    ),
+    "forecast_model.joblib": (
+        "calendar features + PoissonRegressor, backtest, the forecast",
+        "`revenue_forecast`",
+    ),
+    "metrics.json": (
+        "every metric, the library versions and the code commit of the training run",
+        "the report, the tests",
+    ),
+}
+
+LEXERS = {
+    ".py": "python",
+    ".toml": "toml",
+    ".css": "css",
+    ".example": "bash",
+    ".json": "json",
+    ".md": "markdown",
+}
 
 HEADING = re.compile(r"^(#{1,4})\s+(.*?)\s*$")
+HEADING_ID = re.compile(r"^(?P<text>.*?)\s*\{#(?P<id>[\w-]+)\}$")
+MARKER = re.compile(r"^<!--\s*(?P<name>[\w-]+)\s*-->$")  # where generated HTML goes
+PAGE_REF = re.compile(r"\{\{page:([\w-]+)\}\}")
 ITEM = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
 FIGURE = re.compile(r"^!\[(?P<caption>[^\]]*)\]\((?P<path>[^)]+)\)(?:\{(?P<attrs>[^}]*)\})?$")
 TABLE_CAPTION = re.compile(r"^Table:\s*(?P<caption>.*?)\s*(?:\{#(?P<id>[\w-]+)\})?$")
@@ -219,10 +269,14 @@ class Markdown:
         numbering: Numbering | None = None,
         section_breaks: bool = False,
         headings_as_text: bool = False,
+        pages: dict[str, int] | None = None,
     ) -> None:
         self.numbering = numbering or Numbering()
-        self.section_breaks = section_breaks  # every ## starts a new page
+        # A # heading starts a part on a new page, and so does a numbered ## ("3. Dataset").
+        self.section_breaks = section_breaks
         self.headings_as_text = headings_as_text  # notebook headings stay out of the outline
+        self.pages = pages or {}  # page of each id, read from the previous print
+        self.page_refs: set[str] = set()
         self.toc: list[tuple[int, str, str]] = []
         self.ids: set[str] = set()
         self.table_caption: tuple[str, str | None] | None = None
@@ -242,7 +296,13 @@ class Markdown:
         text = BARE_URL.sub(_bare_link, text)
         text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
         text = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", text)
+        text = PAGE_REF.sub(lambda m: self.page_link(m[1]), text)
         return REF.sub(lambda m: self.numbering.link(m[1]), text)
+
+    def page_link(self, anchor: str) -> str:
+        """The page number of an id; a link, so the PDF keeps a destination for it."""
+        self.page_refs.add(anchor)
+        return f'<a class="pageref" href="#{anchor}">{self.pages.get(anchor, "00")}</a>'
 
     # blocks -----------------------------------------------------------------------------
 
@@ -305,6 +365,8 @@ class Markdown:
                 i = end
             elif stripped.startswith("<"):
                 end = _find(lines, i, lambda s: not s.strip())
+                if marker := MARKER.match(stripped):  # generated part: its entries go here
+                    self.toc.append((0, marker["name"], ""))
                 out.append("\n".join(lines[i:end]))
                 i = end
             else:
@@ -314,16 +376,23 @@ class Markdown:
         return "\n".join(out)
 
     def heading(self, level: int, text: str) -> str:
+        anchor = None
+        if match := HEADING_ID.match(text):  # ## 3. Dataset {#sec-dataset}
+            text, anchor = match["text"], match["id"]
         content = self.inline(text)
         if self.headings_as_text:
             return f'<div class="nb-heading">{content}</div>'
-        anchor = slugify(text)
+        anchor = anchor or slugify(text)
         while anchor in self.ids:
             anchor += "-x"
         self.ids.add(anchor)
-        if level in (2, 3):
+        if level <= 3:
             self.toc.append((level, anchor, content))
-        css = ' class="section"' if level == 2 and self.section_breaks else ""
+        css = ""
+        if self.section_breaks and level == 1:
+            css = ' class="part"'
+        elif self.section_breaks and level == 2 and text[:1].isdigit():
+            css = ' class="section"'
         return f'<h{level} id="{anchor}"{css}>{content}</h{level}>'
 
     def table(self, rows: list[str]) -> str:
@@ -429,8 +498,11 @@ def _bare_link(match: re.Match) -> str:
 # --- report parts ---------------------------------------------------------------------------
 
 
-def read_report(path: Path) -> tuple[dict[str, str], str]:
-    """Front matter (key: value lines between --- lines) and the Markdown body."""
+def read_report(path: Path, generated: dict[str, str]) -> tuple[dict[str, str], str]:
+    """Front matter (key: value lines between --- lines) and the Markdown body.
+
+    {{name}} in the body is replaced by a front-matter value or a generated Markdown table.
+    """
     text = path.read_text(encoding="utf-8")
     match = re.match(r"^---\n(.*?)\n---\n", text, flags=re.S)
     if not match:
@@ -440,8 +512,17 @@ def read_report(path: Path) -> tuple[dict[str, str], str]:
         if ":" in line and not line.lstrip().startswith("#"):
             key, value = line.split(":", 1)
             meta[key.strip()] = value.strip()
-    body = PLACEHOLDER.sub(lambda m: meta.get(m[1], m[0]), text[match.end() :])
+    values = {**meta, **generated}
+    body = PLACEHOLDER.sub(lambda m: values.get(m[1], m[0]), text[match.end() :])
     return meta, body
+
+
+def take_box(body: str, name: str) -> tuple[str, str]:
+    """Cut a :::name ... ::: box out of the body; returns (box text, rest of the body)."""
+    match = re.search(rf"^:::{name}\n(.*?)\n:::\n", body, flags=re.S | re.M)
+    if not match:
+        return "", body
+    return match[1], body.replace(match[0], "")
 
 
 def cover(meta: dict[str, str], summary: str) -> str:
@@ -467,8 +548,12 @@ def cover(meta: dict[str, str], summary: str) -> str:
 </section>"""
 
 
-def table_of_contents(entries: list[tuple[int, str, str]]) -> str:
-    items = "".join(f'<li class="h{level}"><a href="#{a}">{t}</a></li>' for level, a, t in entries)
+def table_of_contents(entries: list[tuple[int, str, str]], pages: dict[str, int]) -> str:
+    items = "".join(
+        f'<li class="h{level}"><a href="#{a}">{t}</a>'
+        f'<a class="pg" href="#{a}">{pages.get(a, "00")}</a></li>'
+        for level, a, t in entries
+    )
     return f'<nav class="toc"><h2 id="contents">Contents</h2><ol>{items}</ol></nav>'
 
 
@@ -506,19 +591,70 @@ def notebook(path: Path) -> str:
     return "\n".join(parts)
 
 
+def file_id(path: Path) -> str:
+    return "file-" + slugify(path.relative_to(ROOT).as_posix())
+
+
+def group_id(group: str) -> str:
+    return "code-" + slugify(group)
+
+
+def purpose(path: Path) -> str:
+    """One line on what a file is for: its docstring, its notebook title or FILE_PURPOSES."""
+    name = path.relative_to(ROOT).as_posix()
+    text = path.read_text(encoding="utf-8")
+    if name in FILE_PURPOSES:
+        line = FILE_PURPOSES[name]
+    elif path.suffix == ".ipynb":
+        cells = json.loads(text)["cells"]
+        first = next(c for c in cells if c["cell_type"] == "markdown")
+        line = "Kaggle notebook: " + "".join(first["source"]).splitlines()[0].lstrip("# ")
+    elif not text.strip():
+        line = "Empty: marks the folder as a Python package"
+    else:
+        docstring = ast.get_docstring(ast.parse(text)) or ""
+        line = " ".join(docstring.split("\n\n")[0].split())
+    line = line.rstrip(":").replace("|", "/")
+    if len(line) > 115:
+        line = line[:112].rsplit(" ", 1)[0] + " ..."
+    return line
+
+
+def file_index() -> str:
+    """Markdown table of every file in Part 3, by group, with the page where it starts."""
+    rows = ["| File | Lines | What it is | Page |", "|---|---:|---|---:|"]
+    for group, patterns in LISTING:
+        rows.append(f"| **{group}** | | | {{{{page:{group_id(group)}}}}} |")
+        for path in expand(patterns):
+            lines = len(path.read_text(encoding="utf-8").splitlines())
+            name = path.relative_to(ROOT).as_posix()
+            rows.append(f"| `{name}` | {lines} | {purpose(path)} | {{{{page:{file_id(path)}}}}} |")
+    return "\n".join(rows)
+
+
+def model_files() -> str:
+    """Markdown table of the trained model files: size and SHA-256 checksum."""
+    rows = [
+        "| File | Size | SHA-256 (first 16 characters) | What it holds | Used by |",
+        "|---|---:|---|---|---|",
+    ]
+    for name, (contents, used_by) in MODEL_FILES.items():
+        data = (MODELS_DIR / name).read_bytes()
+        checksum = hashlib.sha256(data).hexdigest()[:16]
+        size = f"{len(data) / 1024:.1f} KB"
+        rows.append(f"| `{name}` | {size} | `{checksum}` | {contents} | {used_by} |")
+    return "\n".join(rows)
+
+
 def source_listing() -> tuple[str, list[tuple[int, str, str]]]:
-    """Appendix B and its entries for the table of contents."""
-    parts = ['<h1 class="part" id="appendix-b">Appendix B: Source code</h1>']
-    parts.append(
-        '<p class="small">Every source and configuration file of the project, as submitted. '
-        "The notebooks run on Kaggle; their figures and numbers appear in the report.</p>"
-    )
-    toc = [(1, "appendix-b", "Appendix B: Source code")]
+    """The files of Part 3 and their entries for the table of contents."""
+    parts = ['<div class="page-break"></div>']
+    toc = []
     listed: list[Path] = []
-    for number, (group, patterns) in enumerate(LISTING, start=1):
-        anchor = f"b{number}"
-        parts.append(f'<h2 id="{anchor}">B.{number} {html.escape(group)}</h2>')
-        toc.append((2, anchor, f"B.{number} {html.escape(group)}"))
+    for group, patterns in LISTING:
+        anchor = group_id(group)
+        parts.append(f'<h2 id="{anchor}" class="code-group">{html.escape(group)}</h2>')
+        toc.append((2, anchor, html.escape(group)))
         for path in expand(patterns):
             listed.append(path)
             name = path.relative_to(ROOT).as_posix()
@@ -533,7 +669,7 @@ def source_listing() -> tuple[str, list[tuple[int, str, str]]]:
                 language = LEXERS.get(path.suffix, "text")
                 content = code_block(text.rstrip(), language)
             parts.append(
-                f'<div class="listing"><h3>{html.escape(name)}</h3>'
+                f'<div class="listing"><h3 id="{file_id(path)}">{html.escape(name)}</h3>'
                 f'<div class="file-info">{info}</div>{content}</div>'
             )
     check_listing_is_complete(listed)
@@ -544,7 +680,8 @@ def evaluation_transcript(path: Path) -> tuple[str, list[tuple[int, str, str]]]:
     """Appendix A: the 17 questions of the final live evaluation, with tool calls and answers."""
     results = json.loads(path.read_text(encoding="utf-8"))
     parts = [
-        '<h1 class="part" id="appendix-a">Appendix A: Chatbot answers in the final evaluation</h1>',
+        '<h2 class="section" id="appendix-a">Appendix A: Chatbot answers in the final evaluation'
+        "</h2>",
         "<p>The 17 questions of the final evaluation run (<code>report/agent_eval.json</code>), "
         "answered live by qwen2.5:7b on the Kaggle GPU. Questions with the same number belong "
         "to one conversation, so later ones rely on memory. Each answer shows the tool calls the "
@@ -574,24 +711,42 @@ def evaluation_transcript(path: Path) -> tuple[str, list[tuple[int, str, str]]]:
             f'<div class="answer">{Markdown().convert(result["answer"])}</div>'
             f'<div class="checks">{" · ".join(checks)} · {result["seconds"]} s</div></div>'
         )
-    return "\n".join(parts), [(1, "appendix-a", "Appendix A: Chatbot answers in the evaluation")]
+    return "\n".join(parts), [(2, "appendix-a", "Appendix A: Chatbot answers in the evaluation")]
 
 
 def _format_args(args: dict) -> str:
     return ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in args.items())
 
 
-def build_html() -> Path:
-    meta, body = read_report(REPORT_DIR / "report.md")
-    summary_match = re.search(r"^:::summary\n(.*?)\n:::\n", body, flags=re.S | re.M)
-    summary_text = summary_match[1] if summary_match else ""
-    if summary_match:
-        body = body.replace(summary_match[0], "")
+def build_html(pages: dict[str, int], quiet: bool = False) -> tuple[Path, set[str]]:
+    """Write the HTML; returns its path and every id whose page number it shows."""
+    generated = {"model_files": model_files(), "file_index": file_index()}
+    meta, body = read_report(REPORT_DIR / "report.md", generated)
+    summary_text, body = take_box(body, "summary")
+    checklist_text, body = take_box(body, "checklist")
 
-    markdown = Markdown(Numbering(body), section_breaks=True)
+    markdown = Markdown(Numbering(body), section_breaks=True, pages=pages)
     main = markdown.convert(body)
-    appendix_a, toc_a = evaluation_transcript(REPORT_DIR / "agent_eval.json")
-    appendix_b, toc_b = source_listing()
+    checklist = Markdown(pages=pages)
+    checklist_html = checklist.convert(checklist_text)
+
+    # The evaluation answers and the code are generated; report.md marks where they go.
+    inserts = {
+        "appendix-a": evaluation_transcript(REPORT_DIR / "agent_eval.json"),
+        "source-code": source_listing(),
+    }
+    toc: list[tuple[int, str, str]] = []
+    for level, anchor, text in markdown.toc:
+        if level:
+            toc.append((level, anchor, text))
+            continue
+        if anchor not in inserts:
+            raise SystemExit(f"report.md has an unknown marker <!-- {anchor} -->")
+        part_html, part_toc = inserts.pop(anchor)
+        main = main.replace(f"<!-- {anchor} -->", part_html, 1)
+        toc.extend(part_toc)
+    if inserts:
+        raise SystemExit("report.md is missing these markers: " + ", ".join(inserts))
 
     css = HtmlFormatter(style="default").get_style_defs(".highlight")
     css += "\n.highlight .err { border: none; }\n"
@@ -605,10 +760,9 @@ def build_html() -> Path:
 </head>
 <body>
 {cover(meta, Markdown().convert(summary_text))}
-{table_of_contents(markdown.toc + toc_a + toc_b)}
+<section class="checklist">{checklist_html}</section>
+{table_of_contents(toc, pages)}
 <main>{main}</main>
-{appendix_a}
-{appendix_b}
 </body>
 </html>"""
     BUILD_DIR.mkdir(exist_ok=True)
@@ -616,9 +770,9 @@ def build_html() -> Path:
     out.write_text(page, encoding="utf-8")
 
     missing = [k for k, v in meta.items() if v.startswith("[")]
-    if missing:
+    if missing and not quiet:
         print("Still to fill in report.md (front matter): " + ", ".join(missing))
-    return out
+    return out, markdown.page_refs | checklist.page_refs | {a for _, a, _ in toc}
 
 
 # --- printing ------------------------------------------------------------------------------
@@ -657,6 +811,47 @@ def print_pdf(page: Path, pdf: Path) -> None:
         raise SystemExit("The browser did not write the PDF.")
 
 
+def page_numbers(pdf: Path) -> dict[str, int]:
+    """Page of every link target in a PDF printed by Edge/Chrome.
+
+    The browser writes a /Dests dictionary (id -> [page object ...]); the page tree gives the
+    order of the page objects.
+    """
+    if not pdf.exists():
+        return {}
+    data = pdf.read_bytes()
+    starts = {int(m[1]): m.end() for m in re.finditer(rb"(?m)^(\d+) 0 obj", data)}
+
+    def body(number: int) -> bytes:
+        return data[starts[number] : data.index(b"endobj", starts[number])]
+
+    catalog = re.search(rb"/Type\s*/Catalog(.*?)endobj", data, flags=re.S)
+    if not catalog or b"/Dests" not in catalog[1]:
+        return {}
+    pages_root = int(re.search(rb"/Pages\s+(\d+) 0 R", catalog[1])[1])
+    dests = int(re.search(rb"/Dests\s+(\d+) 0 R", catalog[1])[1])
+
+    order: list[int] = []
+
+    def walk(number: int) -> None:
+        node = body(number)
+        kids = re.search(rb"/Kids\s*\[([^\]]*)\]", node)
+        if kids and re.search(rb"/Type\s*/Pages\b", node):
+            for kid in re.findall(rb"(\d+) 0 R", kids[1]):
+                walk(int(kid))
+        else:
+            order.append(number)
+
+    walk(pages_root)
+    page_of = {number: index for index, number in enumerate(order, start=1)}
+    found = {}
+    for name, number in re.findall(rb"/([^\s/\[\]<>()]+)\s*\[(\d+) 0 R", body(dests)):
+        name = re.sub(rb"#([0-9A-Fa-f]{2})", lambda m: bytes([int(m[1], 16)]), name)
+        if int(number) in page_of:
+            found[name.decode()] = page_of[int(number)]
+    return found
+
+
 def describe_pdf(pdf: Path) -> None:
     data = pdf.read_bytes()
     pages = len(re.findall(rb"/Type\s*/Page(?![s\w])", data))
@@ -670,11 +865,24 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--html", action="store_true", help="only build the HTML")
     args = parser.parse_args(argv)
-    page = build_html()
+    pages = page_numbers(OUTPUT_PDF)  # from the last build: right unless the layout moved
+    page, wanted = build_html(pages)
     print(f"HTML: {page.relative_to(ROOT)}")
-    if not args.html:
+    if args.html:
+        return
+    for _ in range(4):  # print until the page numbers shown are the pages things are on
         print_pdf(page, OUTPUT_PDF)
-        describe_pdf(OUTPUT_PDF)
+        found = page_numbers(OUTPUT_PDF)
+        if all(pages.get(a) == found.get(a) for a in wanted):
+            break
+        pages = found
+        page, wanted = build_html(pages, quiet=True)
+    else:
+        print("Warning: the page numbers did not settle after 4 prints.")
+    unknown = sorted(a for a in wanted if a not in pages)
+    if unknown:
+        raise SystemExit("Page numbers for unknown ids: " + ", ".join(unknown))
+    describe_pdf(OUTPUT_PDF)
 
 
 if __name__ == "__main__":
