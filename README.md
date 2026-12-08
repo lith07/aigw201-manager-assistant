@@ -8,7 +8,7 @@ An MVP chatbot that helps a retail manager. It can:
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
-> Status: Step 8 of 10 (Streamlit app). Sections marked _TODO_ are filled in by later steps.
+> Status: Step 9 of 10 (tests and demo). Sections marked _TODO_ are filled in by Step 10 (the report).
 
 ---
 
@@ -240,7 +240,7 @@ START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool
 - **Memory:** LangGraph's `SqliteSaver` stores each conversation (thread) in `data/memory.sqlite`, so follow-up questions work and a conversation survives a restart. Before each LLM call, the history is trimmed to the latest turns that fit the context window; the current question and its tool results are always kept.
 - **Safety nets:** a failing tool returns an error message to the LLM instead of crashing; a question that needs more than about 5 rounds of tool calls stops with a polite message.
 - **Try it in the terminal:** `python -m src.agent` (tool calls are printed before each answer).
-- **Evaluation:** `python -m src.agent.evaluate` asks 17 fixed manager questions (13 conversations, including follow-ups, a typo, greetings and memory) to the live model. Results go to `report/agent_eval.md`.
+- **Evaluation:** `python -m src.agent.evaluate` asks 17 fixed manager questions (13 conversations, including follow-ups, a typo, greetings and memory) to the live model. Results go to `report/agent_eval.md`; with `--stream` the answers are streamed as in the app and the results go to `report/agent_eval_stream.md`.
 
 ### Agent evaluation (live, qwen2.5:7b on the Kaggle T4)
 
@@ -256,6 +256,9 @@ Each answer gets four automatic checks:
 | 1. First version (`report/agent_eval_v1.md`) | 14 | 13/14 | 13/14 | 14/14 | 10/14 | 8.9s |
 | 2. Prompt and tool fixes (`report/agent_eval_v2.md`) | 17 | 17/17 | 15/17 | 17/17 | 16/17 | 9.0s |
 | 3. Final (`report/agent_eval.md`) | 17 | 17/17 | 17/17 | 17/17 | 16/17 | 8.7s |
+| 4. Final, streamed as in the app (`report/agent_eval_stream.md`, `--stream`) | 17 | 17/17 | 17/17 | 17/17 | 16/17 | 8.3s |
+
+Run 4 repeats the final run after the app started streaming answers word by word (Step 9): the scores are the same, so streaming changes how the answer is shown, not what the agent does. The one "grounded" miss in runs 3 and 4 is the same rounding (£460.48 written as £460.50).
 
 What each run taught us:
 
@@ -285,7 +288,32 @@ Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." 
 
 ## 10. Tests and demo
 
-_TODO (Step 9):_ `pytest` results and demo GIF.
+**Automated tests:** `pytest` runs 157 tests in about 30 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
+
+| File | Tests | What it checks |
+|---|---:|---|
+| `test_environment.py` | 21 | the pinned libraries are installed and every module imports |
+| `test_pipeline.py` | 18 | cleaning (cancellations and the purchases they reverse), RFM and churn features, monthly sales, on hand-made rows with answers worked out by hand |
+| `test_models.py` | 12 | segmentation, churn and forecast models find an obvious pattern in small synthetic data (SHAP names the real driver); save and load |
+| `test_periods.py` | 28 | "last month", "2011-Q3", "Nov 2011", ranges and bad input, with 9 Dec 2011 as "today" |
+| `test_tools.py` | 23 | the 6 tools on a synthetic shop: figures, comparisons, rankings, errors the model can read and fix |
+| `test_tools_real_data.py` | 9 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
+| `test_agent.py` | 17 | the LangGraph agent: tool calls (several in one reply), tool errors sent back to the model, the step limit, history trimming, memory that survives a restart, word-by-word streaming, Stop keeping what was written, Retry |
+| `test_llm.py` | 6 | the API token sent as a Bearer header, error messages that say what to do, the masked ngrok address |
+| `test_evaluate.py` | 4 | the evaluation's "grounded" check (every number in an answer comes from a tool result) |
+| `test_ui_results.py` | 7 | the charts and tables shown under an answer |
+| `test_ui_app_helpers.py` | 5 | conversation names, search, ratings and answer times, the Markdown download, the follow-up questions, the thinking line's words and clock |
+| `test_app.py` | 7 | the real app pages with Streamlit's AppTest: start screen, a streamed answer with its sources, suggestions, ratings and Retry, conversation list and search, server down, the dashboard |
+
+```powershell
+.\.venv\Scripts\python -m pytest
+```
+
+Lint: `ruff check .` and `ruff format --check .` pass.
+
+**Demo:** the app with the live model (qwen2.5:7b on the Kaggle GPU), sped up a little (the times under the answers, 6.8 s and 6.1 s, are the real ones). It asks for last month's sales, opens the sources, clicks one of the suggested follow-up questions, shows that answer's chart, then opens the dashboard.
+
+![The app answering two questions with the live model, then the dashboard](report/demo/app_demo.gif)
 
 ## 11. Notes on version matching
 

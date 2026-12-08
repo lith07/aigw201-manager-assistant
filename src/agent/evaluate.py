@@ -9,14 +9,16 @@ For every question it checks four things:
             flagged, so flagged answers are read by hand)
 
     python -m src.agent.evaluate          # needs the Kaggle Ollama server (Step 6)
+    python -m src.agent.evaluate --stream # the same, with answers streamed as in the app
 
-Results: report/agent_eval.json and report/agent_eval.md.
+Results: report/agent_eval.json and .md (report/agent_eval_stream.* with --stream).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -251,14 +253,16 @@ def score(question: Question, turn: Turn, evidence: list[Any]) -> dict:
 CHECKS = ("tools_ok", "args_ok", "answer_ok", "grounded_ok")
 
 
-def run() -> list[dict]:
+def run(stream: bool = False) -> list[dict]:
+    """stream=True asks the way the app does: the model's answer is streamed word by word."""
     agent = build_agent(checkpointer=InMemorySaver())  # fresh memory, not data/memory.sqlite
+    on_token = (lambda text: None) if stream else None
     rows = []
     for number, conversation in enumerate(CONVERSATIONS, start=1):
         evidence: list[Any] = list(PROMPT_FACTS)
         for question in conversation:
             start = time.perf_counter()
-            turn = ask(agent, question.text, f"eval-{number}")
+            turn = ask(agent, question.text, f"eval-{number}", on_token=on_token)
             seconds = time.perf_counter() - start
             evidence += [question.text, *(step.result for step in turn.steps)]
             row = {
@@ -320,4 +324,8 @@ def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") ->
 
 
 if __name__ == "__main__":
-    write_report(run())
+    if "--stream" in sys.argv[1:]:  # as in the app: python -m src.agent.evaluate --stream
+        title = "Agent evaluation, streamed as in the app (live qwen2.5:7b on Ollama)"
+        write_report(run(stream=True), "agent_eval_stream", title)
+    else:
+        write_report(run())
