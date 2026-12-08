@@ -190,6 +190,25 @@ pre, .highlight pre {
 }
 .body-code.keep .highlight, .body-code.keep pre.plain { break-inside: avoid; }
 
+/* Code excerpts in the report: a header with the file and lines, then the code */
+.excerpt { margin: 1mm 0 3.5mm; }
+.excerpt.keep { break-inside: avoid; }
+.excerpt-head {
+  font-size: 8.2pt;
+  color: var(--ink-soft);
+  background: #e8edf4;
+  border: 1px solid var(--line);
+  border-bottom: none;
+  border-radius: 3px 3px 0 0;
+  padding: 1mm 3mm;
+  break-after: avoid;
+}
+.excerpt-head b { color: var(--ink); font-weight: 600; }
+.excerpt-head code { background: none; padding: 0; }
+.excerpt-head .full { float: right; }
+.excerpt .highlight { border-radius: 0 0 3px 3px; margin: 0; }
+p:has(+ .excerpt) { break-after: avoid; }  /* the sentence that introduces a code excerpt */
+
 /* Part 3 listings: smaller, allowed to run across pages */
 .listing .highlight { padding: 1.5mm 2.5mm; background: #fafbfc; }
 .listing pre { font-size: 7.5pt; line-height: 1.28; }

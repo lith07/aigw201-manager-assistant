@@ -9,7 +9,8 @@ model artifact (shared link, files, checksums) and Part 3 the code repository (e
 The report is written in a small part of Markdown, converted here so that no extra library is
 needed: headings (with an optional {#id}), paragraphs, bullet and numbered lists, tables, code
 blocks, notes (> ...), figures (![caption](path){#fig-id width=80%}), numbered references
-(@fig-id, @tab-id), page numbers ({{page:id}}) and boxes (:::name ... :::). Microsoft Edge (or
+(@fig-id, @tab-id), page numbers ({{page:id}}), boxes (:::name ... :::) and excerpts of the
+real code (<<< path#function, see INCLUDE). Microsoft Edge (or
 Google Chrome) then prints the HTML to PDF in headless mode, so all text, including the code,
 stays selectable. Page numbers are read back from the printed PDF, so it is printed twice.
 """
@@ -26,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 from pygments import highlight
@@ -182,6 +184,9 @@ LEXERS = {
 HEADING = re.compile(r"^(#{1,4})\s+(.*?)\s*$")
 HEADING_ID = re.compile(r"^(?P<text>.*?)\s*\{#(?P<id>[\w-]+)\}$")
 MARKER = re.compile(r"^<!--\s*(?P<name>[\w-]+)\s*-->$")  # where generated HTML goes
+# <<< src/pipeline/clean.py#find_reversed_purchases: the real code of functions, classes,
+# methods (Class.method) or constants, or a line range (#L10-L20), several joined by commas.
+INCLUDE = re.compile(r"^<<<\s+(?P<path>[^#\s]+)#(?P<names>\S+)$")
 PAGE_REF = re.compile(r"\{\{page:([\w-]+)\}\}")
 ITEM = re.compile(r"^(\s*)([-*]|\d+\.)\s+(.*)$")
 FIGURE = re.compile(r"^!\[(?P<caption>[^\]]*)\]\((?P<path>[^)]+)\)(?:\{(?P<attrs>[^}]*)\})?$")
@@ -252,6 +257,41 @@ def code_block(source: str, language: str = "") -> str:
     return highlight(source, lexer, HtmlFormatter(cssclass="highlight"))
 
 
+def _defines(node: ast.stmt, name: str) -> bool:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name == name
+    if isinstance(node, ast.Assign):
+        return any(isinstance(t, ast.Name) and t.id == name for t in node.targets)
+    if isinstance(node, ast.AnnAssign):
+        return isinstance(node.target, ast.Name) and node.target.id == name
+    return False
+
+
+def excerpt(path_text: str, names: str) -> tuple[str, list[tuple[int, int]]]:
+    """The source of the named parts of a file and their line ranges (see INCLUDE)."""
+    path = ROOT / path_text
+    source = path.read_text(encoding="utf-8")
+    lines = source.splitlines()
+    tree = ast.parse(source)
+    pieces, ranges = [], []
+    for name in names.split(","):
+        if span := re.fullmatch(r"L(\d+)-L(\d+)", name):
+            start, end = int(span[1]), int(span[2])
+        else:
+            body, node = tree.body, None
+            for part in name.split("."):  # Class.method
+                node = next((n for n in body if _defines(n, part)), None)
+                if node is None:
+                    raise SystemExit(f"{path_text} has no {name!r} to show in the report")
+                body = getattr(node, "body", [])
+            decorators = getattr(node, "decorator_list", [])
+            start = min([node.lineno, *(d.lineno for d in decorators)])
+            end = node.end_lineno or node.lineno
+        pieces.append(textwrap.dedent("\n".join(lines[start - 1 : end])))
+        ranges.append((start, end))
+    return "\n\n\n".join(pieces), ranges
+
+
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
@@ -277,6 +317,7 @@ class Markdown:
         self.headings_as_text = headings_as_text  # notebook headings stay out of the outline
         self.pages = pages or {}  # page of each id, read from the previous print
         self.page_refs: set[str] = set()
+        self.excerpts = 0  # code excerpts are numbered Code 1, Code 2, ...
         self.toc: list[tuple[int, str, str]] = []
         self.ids: set[str] = set()
         self.table_caption: tuple[str, str | None] | None = None
@@ -363,6 +404,9 @@ class Markdown:
                 inner = "\n".join(re.sub(r"^\s*> ?", "", s) for s in lines[i:end])
                 out.append(f'<div class="note">{self.convert(inner)}</div>')
                 i = end
+            elif match := INCLUDE.match(stripped):
+                out.append(self.code_excerpt(match["path"], match["names"]))
+                i += 1
             elif stripped.startswith("<"):
                 end = _find(lines, i, lambda s: not s.strip())
                 if marker := MARKER.match(stripped):  # generated part: its entries go here
@@ -394,6 +438,22 @@ class Markdown:
         elif self.section_breaks and level == 2 and text[:1].isdigit():
             css = ' class="section"'
         return f'<h{level} id="{anchor}"{css}>{content}</h{level}>'
+
+    def code_excerpt(self, path_text: str, names: str) -> str:
+        """Real code from the project, with its file, its lines and the page of the full file."""
+        source, ranges = excerpt(path_text, names)
+        self.excerpts += 1
+        spans = ", ".join(f"{a}–{b}" if a != b else str(a) for a, b in ranges)
+        label = "line" if len(ranges) == 1 and ranges[0][0] == ranges[0][1] else "lines"
+        full_file = self.page_link(file_id(ROOT / path_text))
+        head = (
+            f'<div class="excerpt-head"><b>Code {self.excerpts}:</b> '
+            f"<code>{html.escape(path_text)}</code>, {label} {spans} "
+            f'<span class="full">(whole file on page {full_file})</span></div>'
+        )
+        language = LEXERS.get(Path(path_text).suffix, "text")
+        keep = " keep" if source.count("\n") < 30 else ""  # short excerpts stay on one page
+        return f'<div class="excerpt{keep}">{head}{code_block(source, language)}</div>'
 
     def table(self, rows: list[str]) -> str:
         cells = [[c.strip() for c in row.strip().strip("|").split("|")] for row in rows]

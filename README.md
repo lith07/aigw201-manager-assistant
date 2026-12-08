@@ -330,7 +330,7 @@ If pip ever has to change a loaded library, the notebook stops with a clear "res
 
 The coursework is submitted as one PDF of at most 5 MB, with selectable code. After the cover, a "Submission checklist" page maps each item of the brief to its page, and the PDF has the three parts the brief asks for:
 
-- **Part 1: Project Report (ReadMe)**, from `report/report.md`, with the figures from the Kaggle notebooks, the architecture diagram (`report/figures/00_architecture.svg`), screenshots of the app with the live model, and Appendix A: every question, tool call and answer of the final evaluation (`report/agent_eval.json`).
+- **Part 1: Project Report (ReadMe)**, from `report/report.md`, with the key functions shown as excerpts of the real code (`<<< path#function` lines in `report.md`), the figures from the Kaggle notebooks, the architecture diagram (`report/figures/00_architecture.svg`), screenshots of the app with the live model, and Appendix A: every question, tool call and answer of the final evaluation (`report/agent_eval.json`).
 - **Part 2: Trained Model Artifact**: the shared link to the models, the model files with their sizes and SHA-256 checksums, and how to load them.
 - **Part 3: Project Code Repository**: this README and every configuration file, notebook, Python module and test, with a file index.
 

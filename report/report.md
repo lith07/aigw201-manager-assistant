@@ -34,7 +34,7 @@ This PDF is the whole submission. It has three parts, one for each item the cour
 
 **Shared link to the trained models:** {{model_link}}
 
-Section 1.3 also maps every marking criterion to the section that covers it, and Appendix A gives every answer of the chatbot's live evaluation.
+The key functions and logic are shown as code next to their explanation in Sections 4 to 7 (excerpts of the real code, each with its file and lines). Section 1.3 maps every marking criterion to the section that covers it, and Appendix A gives every answer of the chatbot's live evaluation.
 :::
 
 # Part 1: Project Report (ReadMe) {#part-1}
@@ -128,7 +128,7 @@ Table: Main components and libraries (exact versions are pinned in requirements.
 6. Back to step 3: the model reads the result and either calls another tool or writes the answer. The answer is streamed to the app word by word.
 7. The app shows the answer with its "Sources" (each tool call with a chart, a table and the raw JSON), and the conversation is saved in SQLite.
 
-## 3. Dataset {#sec-dataset}
+## 3. Dataset: description and analysis {#sec-dataset}
 
 ### 3.1 Online Retail II
 
@@ -200,7 +200,7 @@ Table: Data quality checks on the raw data (1,067,371 lines) {#tab-quality}
 
 ![Churn rate by days since the last purchase, at the 1 September 2011 cutoff.](figures/09_churn_by_recency.png){#fig-churn-recency width=80%}
 
-## 4. Data pipeline {#sec-pipeline}
+## 4. Data preparation: the pipeline {#sec-pipeline}
 
 ### 4.1 Overview
 
@@ -247,11 +247,21 @@ After cleaning, 997,035 lines remain (93.4% of the raw data). Three rules need a
 
 The cleaning also gives each stock code one description (filling the missing ones), uses plain country names ("EIRE" becomes "Ireland") and adds `revenue = quantity × price`.
 
+**Key code.** `clean_transactions` runs the steps in a fixed order and records how many rows each one removes:
+
+<<< src/pipeline/clean.py#CLEANING_STEPS,clean_transactions
+
+The cancellation rule is the most delicate step. `pandas.merge_asof` matches every cancellation with the latest purchase made before it by the same customer, with the same stock code and quantity:
+
+<<< src/pipeline/clean.py#find_reversed_purchases
+
 ### 4.4 Feature engineering
 
 `features.py` builds three tables.
 
 **RFM features for segmentation.** For each customer: **Recency** (days since the last order, counted from 10 December 2011), **Frequency** (number of different invoices) and **Monetary** value (total spend). RFM is a standard way to describe customer value in marketing (Fader, Hardie and Lee, 2005).
+
+<<< src/pipeline/features.py#build_rfm
 
 **Churn snapshots for classification.** Churn is defined at a cutoff date: a customer who bought something in the 365 days before the cutoff *churns* if they buy nothing in the 90 days after it. The features use only purchases **before** the cutoff, and the label uses only purchases **after** it, so the model never sees the future. One snapshot is built for every month from December 2010 to September 2011, which gives many training rows and lets the model be tested on a later month.
 
@@ -269,6 +279,10 @@ Table: The nine churn features, computed at each cutoff from the previous 365 da
 | `revenue_last_90d` | Spend in the last 90 days before the cutoff |
 | `is_uk` | 1 if the customer mostly orders from the UK |
 
+**Key code.** The features and the label of one snapshot. The first lines of `build_churn_features` keep only purchases before the cutoff, and `build_churn_labels` looks only at the 90 days after it. This is what keeps future information out of the features:
+
+<<< src/pipeline/features.py#build_churn_features,build_churn_labels
+
 Average order value was tried and dropped: it equals monetary divided by frequency, so after the log transform it is an exact combination of two other features. This made the logistic regression coefficients and their SHAP values unstable.
 
 **Monthly and daily sales.** Revenue, orders, customers and units per month, with empty months filled with zeros and an `is_complete` flag for the partial last month. The forecast uses daily revenue, where days without sales (such as Saturdays) count as zero.
@@ -282,6 +296,10 @@ The EDA showed that frequency and monetary value are extremely right-skewed (ske
 These transformers are scikit-learn objects placed **inside each model's Pipeline**. They are fitted on the training data only, and they are saved in the same `.joblib` file as the model, so the chatbot's tools pass raw features to the saved model and get the same preprocessing automatically.
 
 **Time-based split.** Customers appear in several monthly snapshots, so a random split would put the same customer in training and test data. Instead, `temporal_split` tests on the 1 September 2011 snapshot and trains only on snapshots whose 90-day label window ends before that date (December 2010 to June 2011). Inside the training data, cross-validation uses `GroupKFold` on the customer ID, so all rows of one customer stay in the same fold.
+
+**Key code.** The preprocessing that goes inside the churn models, and the time-based split:
+
+<<< src/pipeline/transform.py#log_then_scale,make_churn_preprocessor,temporal_split
 
 ### 4.6 Quality of the pipeline code
 
@@ -300,6 +318,10 @@ All three models are trained in `notebooks/02_train_models.ipynb` on Kaggle. The
 ![Choosing k: inertia (left) and silhouette score (right).](figures/11_kmeans_choose_k.png){#fig-choose-k width=95%}
 
 **Naming the segments.** Each cluster is named automatically from where its centre sits: "recent" if its recency is below average, "valuable" if its frequency and spend are above average. This gives four names a manager understands, and the names stay correct if the model is retrained and the cluster numbers change.
+
+**Key code.** The model is one Pipeline (preprocessing and KMeans), k is picked among 3 to 6 by silhouette, and the names come from the cluster centres:
+
+<<< src/models/segmentation.py#pick_k,build_segmentation_model,name_segments
 
 Table: The four customer segments {#tab-segments}
 
@@ -338,6 +360,10 @@ Table: Hyperparameter grids and the best values found {#tab-grids}
 | Random Forest | n_estimators: 200, 400; max_depth: 6, 10, 16; min_samples_leaf: 5, 20 | 400 trees, max_depth 6, min_samples_leaf 5 |
 | XGBoost | n_estimators: 200, 400; max_depth: 3, 5; learning_rate: 0.05, 0.1; subsample: 0.8, 1.0 | 200 trees, max_depth 3, learning_rate 0.05, subsample 0.8 |
 
+**Key code.** The grids and the search. Each model family is a Pipeline of preprocessing and classifier, tuned by `GridSearchCV` with `GroupKFold`, so that one customer's snapshots never sit in both the training and the validation folds:
+
+<<< src/models/churn.py#PARAM_GRIDS,make_classifier,make_pipeline,tune_models
+
 **Choice of model.** The model is chosen on the cross-validation ROC-AUC, not on the test set, so the test result stays an honest estimate. XGBoost has the best CV ROC-AUC (0.790) and the best CV F1 (0.825), so it was chosen.
 
 Table: Churn models: cross-validation and the unseen test snapshot (threshold 0.5) {#tab-churn-results}
@@ -371,6 +397,8 @@ The chatbot uses SHAP for every single customer as well: `churn_risk` returns th
 
 **Deployed model.** After the evaluation, the chosen settings are refitted on all labelled snapshots (December 2010 to September 2011), so the saved model has seen the most recent behaviour. The tools score customers at 9 December 2011.
 
+<<< src/models/churn.py#pick_best,refit_on_all
+
 ### 5.3 Revenue forecast (prediction)
 
 **Task.** Predict total revenue for the current month and the next one or two, for questions such as "How much will we sell in December?".
@@ -382,6 +410,10 @@ expected revenue on a day = exp(trend + weekday effect + month effect + Christma
 ```
 
 The exponential keeps forecasts positive and makes the effects multiply ("a November day sells about 1.8 times an average day"), which suits retail seasonality. For a month that has already started, the days in the data count as actual sales and only the remaining days are predicted.
+
+**Key code.** The calendar features, the model, and the month forecast, which adds the days already sold to the predicted remaining days:
+
+<<< src/models/forecast.py#calendar_features,build_forecast_model,forecast_months
 
 **Baseline and backtest.** A forecast is only useful if it beats a simple rule. The baseline is the seasonal naive forecast, "the same month last year" (Hyndman and Athanasopoulos, 2021). For each of September, October and November 2011, the model was trained only on the days before that month and compared with the baseline.
 
@@ -418,6 +450,12 @@ The notebook:
 
 On the laptop, `python -m src.agent.llm` checks the connection: the model is found and a test tool call works.
 
+**Key code.** The laptop's side of the connection. Every request carries the Bearer token, and the model runs at temperature 0 with the 16k-token context window:
+
+<<< src/agent/llm.py#client_kwargs
+
+<<< src/agent/graph.py#make_llm
+
 ### 6.2 The agent: LangGraph
 
 The agent is a small LangGraph `StateGraph` (`src/agent/graph.py`) with two nodes:
@@ -430,6 +468,10 @@ START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool
 - The **tools** node (LangGraph's `ToolNode`) runs every requested tool and adds the results to the conversation. The edge back to the agent lets the model chain tools: read one result, then call another.
 - **Safety nets.** A tool that fails returns its error to the model instead of crashing the chat. A question that needs more than about five rounds of tool calls stops with a polite message (`MAX_STEPS = 12` graph steps). If the language-model server is down, the app says what to do and the conversation keeps a short note instead of an answer.
 
+**Key code.** The whole graph. `bind_tools` gives the model the tool schemas, and `route` sends the conversation to the tools whenever the model asks for a tool call:
+
+<<< src/agent/graph.py#build_agent
+
 LangGraph was chosen over a hand-written loop because it gives persistence (memory), streaming and a clear, testable graph with very little code.
 
 ### 6.3 Memory
@@ -441,6 +483,10 @@ LangGraph's **SqliteSaver** checkpointer stores the full message list of every c
 - the sidebar lists earlier conversations, which can be reopened, searched, renamed, downloaded or deleted.
 
 A long conversation would not fit in the model's context window, so before each model call `trim_history` keeps the latest messages that fit in 8,000 tokens, starting at a user question so that a tool result is never separated from the call that produced it. The current question and its tool results are always kept.
+
+**Key code.** The memory, the trimming, and the thread ID that selects a conversation:
+
+<<< src/agent/graph.py#make_checkpointer,trim_history,thread_config
 
 ### 6.4 Coherent conversation
 
@@ -494,6 +540,10 @@ This is the definition the model receives for `top_performers`, generated from i
 
 The enums, limits and defaults are checked by pydantic before the function runs, and an argument the tool does not have is an error, not silently ignored (`extra="forbid"`).
 
+**Key code.** The Python behind that definition: the argument schema, and the wrapper that turns a function into a tool. A wrong argument (`ToolInputError`) comes back as an error message that the model can read:
+
+<<< src/tools/registry.py#_Args,TopPerformersArgs,_tool
+
 ### 7.2 How the model decides, and how a call runs
 
 The model is never told which tool to use. For each question it reads the six descriptions and decides itself whether to answer directly, call one tool, call several, or chain them. A call travels through the system like this:
@@ -503,6 +553,14 @@ The model is never told which tool to use. For each question it reads the six de
 3. The function returns a small JSON dictionary. A wrong argument, such as an unknown country, comes back as `{"error": "... Did you mean: Germany?"}` so that the model can fix it.
 4. The result is added to the conversation as a `ToolMessage` linked to the call's ID, and the model is called again to read it.
 5. When the model replies without tool calls, that reply is the answer. The app shows it together with every tool call and result.
+
+**Key code.** How a tool runs an ML model. The data store scores every customer who bought in the last year once, with the saved churn Pipeline:
+
+<<< src/tools/store.py#DataStore.churn_scores
+
+`churn_risk` then ranks the predicted churners by value at risk (churn probability × spend in the last 12 months), so the manager sees first the customers who matter most:
+
+<<< src/tools/customers.py#L217-L223
 
 ### 7.3 Designing tools for a small model
 
