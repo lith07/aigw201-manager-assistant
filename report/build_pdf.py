@@ -134,7 +134,7 @@ LISTING: list[tuple[str, list[str]]] = [
         ],
     ),
     ("Automated tests", ["tests/*.py"]),
-    ("Report builder", ["report/build_pdf.py", "report/style.css"]),
+    ("Report builder", ["report/build_pdf.py", "report/style.css", "report/build_docx.py"]),
 ]
 # Folders whose Python files must all appear in Part 3 (checked at build time).
 CODE_FOLDERS = ["src", "views", "tests", "report"]
@@ -701,7 +701,7 @@ def model_files() -> str:
     for name, (contents, used_by) in MODEL_FILES.items():
         data = (MODELS_DIR / name).read_bytes()
         checksum = hashlib.sha256(data).hexdigest()[:16]
-        size = f"{len(data) / 1024:.1f} KB"
+        size = f"{len(data) / 1024:.1f} KB"  # no line break inside
         rows.append(f"| `{name}` | {size} | `{checksum}` | {contents} | {used_by} |")
     return "\n".join(rows)
 

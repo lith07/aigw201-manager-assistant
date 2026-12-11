@@ -337,8 +337,11 @@ The coursework is submitted as one PDF of at most 5 MB, with selectable code. Af
 The block at the top of `report/report.md` holds the cover page (name, student ID, class, lecturer, date) and the shared model link; fill these in before the final build.
 
 ```powershell
-python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 180 pages, 2.4 MB)
+python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 190 pages, 2.5 MB)
 python report/build_pdf.py --html   # only report/build/report.html, to check in a browser
+python report/build_docx.py         # the same report as report/AIGW201_report.docx (needs Microsoft Word)
 ```
 
 `build_pdf.py` converts the small part of Markdown that the report uses (no extra library needed), highlights the code with Pygments, and prints the page with Microsoft Edge (or Chrome) in headless mode. It prints twice: the page numbers in the contents, the checklist and the file index are read back from the first PDF. PDF tagging is turned off because it made the file 12 MB; the text stays selectable. The script stops if a source file is missing from Part 3 or if the PDF is larger than 5 MB, and it lists the cover fields that still need filling in.
+
+`build_docx.py` makes an editable Word copy of the same report. It reuses the HTML of `build_pdf.py`, turns the diagram into a picture, and lets Word (through a PowerShell script) build the contents, the page references and the "Page X of Y" footer. It takes about 3 minutes. After editing the Word file, press Ctrl+A and then F9 to update the page numbers.
