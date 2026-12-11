@@ -19,8 +19,10 @@ from src.models.segmentation import train_segmentation
 from src.pipeline.features import CHURN_FEATURES, build_churn_dataset, build_rfm
 from src.tools import registry
 from src.tools.common import ToolInputError
-from src.tools.customers import churn_risk, customer_segments
+from src.tools.customers import churn_risk, customer_profile, customer_segments
 from src.tools.forecasting import revenue_forecast
+from src.tools.monitoring import business_brief, unusual_activity
+from src.tools.products import bought_together
 from src.tools.sales import sales_summary, sales_trend, top_performers
 from src.tools.store import DataStore
 
@@ -291,7 +293,7 @@ def tools(store, monkeypatch):
 
 def test_every_tool_has_a_usable_schema():
     names = [tool.name for tool in registry.ALL_TOOLS]
-    assert len(names) == len(set(names)) == 6
+    assert len(names) == len(set(names)) == 10
     for tool in registry.ALL_TOOLS:
         schema = convert_to_openai_tool(tool)["function"]
         assert schema["description"] and schema["parameters"]["type"] == "object"
@@ -306,6 +308,11 @@ def test_every_tool_has_a_usable_schema():
         ("customer_segments", {}),
         ("churn_risk", {"customer_ids": "1, 60"}),  # small models sometimes send text
         ("revenue_forecast", {"months": 1}),
+        ("customer_profile", {"customer_id": "customer 5"}),
+        ("bought_together", {"product": "heart"}),
+        ("bought_together", {}),
+        ("unusual_activity", {"period": "this_year"}),
+        ("business_brief", {}),
     ],
 )
 def test_tools_return_json(tools, name, args):
@@ -333,3 +340,121 @@ def test_alerts_read_the_data_and_the_models(store):
     assert any("may stop buying" in title for title in titles)
     assert titles[-1].startswith("Dec 2011 forecast: £")
     assert all(a.question.endswith("?") for a in found)
+
+
+# --- customer profile, products bought together, unusual days, the brief --------------------
+
+
+def test_customer_profile_matches_the_orders(store, tx):
+    profile = customer_profile(store, 5)
+    mine = tx[tx["customer_id"] == 5]
+    assert profile["all_time"]["orders"] == mine["invoice"].nunique()
+    assert profile["all_time"]["spend_gbp"] == round(mine["revenue"].sum(), 2)
+    assert profile["country"] == "United Kingdom"
+    assert profile["first_order"] == f"{mine['invoice_date'].min():%Y-%m-%d}"
+    assert (
+        len(profile["monthly_spend"]) == 12 and profile["monthly_spend"][-1]["month"] == "2011-12"
+    )
+    assert profile["top_products"][0]["spend_gbp"] >= profile["top_products"][-1]["spend_gbp"]
+    assert "churn_probability" in profile["churn"]
+    # A customer who stopped buying in early 2010 is not scored for churn.
+    assert "not scored" in customer_profile(store, 40)["churn"]["risk"]
+    with pytest.raises(ToolInputError, match="customer IDs"):
+        customer_profile(store, 99999)
+
+
+def test_products_are_found_by_words_or_code(store):
+    assert store.product("heart t-light") == "85123A"
+    assert store.product("cakestands") == "22423"  # plural
+    assert store.product("23084") == "23084"
+    with pytest.raises(ToolInputError, match="Did you mean"):
+        store.product("rabbit nite lite")
+
+
+@pytest.fixture(scope="module")
+def basket_store(store, tx) -> DataStore:
+    """The same shop, plus a planted pattern: every second order with the heart holder in 2011
+    also has a red heart holder, which is never bought without it (a lift well above 1)."""
+    heart = tx[(tx["stock_code"] == "85123A") & (tx["invoice_date"] >= "2011-01-01")]
+    red = heart.drop_duplicates("invoice").iloc[::2].assign(
+        stock_code="21733", description="RED HANGING HEART T-LIGHT HOLDER", quantity=1,
+        price=2.95, revenue=2.95,
+    )  # fmt: skip
+    return DataStore(
+        transactions=pd.concat([tx, red], ignore_index=True).sort_values("invoice_date"),
+        segmentation=store.segmentation,
+        churn=store.churn,
+        forecast=store.forecast,
+    )
+
+
+def test_bought_together_measures_add_up(basket_store):
+    tx = basket_store.transactions
+    result = bought_together(basket_store, "85123A", period="2011")
+    orders = tx[(tx["invoice_date"] >= "2011-01-01")].groupby("invoice")["stock_code"].apply(set)
+    with_heart = orders[orders.apply(lambda s: "85123A" in s)]
+    assert result["product"]["orders_with_it"] == len(with_heart)
+    [red] = result["also_bought"]  # the other products are bought less often with it
+    assert red["product"] == "RED HANGING HEART T-LIGHT HOLDER"
+    both = int(with_heart.apply(lambda s: "21733" in s).sum())
+    assert red["orders_together"] == both == (len(with_heart) + 1) // 2
+    assert red["in_pct_of_its_orders"] == round(100 * both / len(with_heart), 1)
+    support = orders.apply(lambda s: "21733" in s).mean()
+    assert red["lift"] == round(both / len(with_heart) / support, 1) > 1.5
+    overview = bought_together(basket_store)
+    assert overview["top_pairs"] and overview["rules_found"] > 0
+    # Without a pattern: random baskets have no product with a lift above 1.
+    assert bought_together(basket_store, "cakestand", period="2011")["also_bought"] == []
+    with pytest.raises(ToolInputError, match="too few"):
+        bought_together(basket_store, period="2011-12-09")
+
+
+def test_unusual_activity_lists_flagged_days_only(store):
+    result = unusual_activity(store, "all", top_n=10)
+    flagged = store.unusual_days[store.unusual_days["unusual"]]
+    assert result["unusual_days_found"] == len(flagged) > 0
+    for day in result["days"]:
+        assert flagged.index.strftime("%Y-%m-%d").str.contains(day["date"]).any()
+        assert day["largest_order"]["share_of_day_pct"] <= 100
+    dates = [d["date"] for d in result["days"]]
+    assert dates == sorted(dates, reverse=True)  # newest first
+
+
+def test_the_brief_repeats_the_tools_figures(store):
+    brief = business_brief(store)
+    assert brief["last_month"]["revenue_gbp"] == sales_summary(store, "last_month")["revenue_gbp"]
+    forecast = revenue_forecast(store, months=1)["forecasts"][0]
+    assert brief["forecast_this_month"]["forecast_total_gbp"] == forecast["forecast_total_gbp"]
+    assert len(brief["top_products_last_month"]) <= 3
+    json.dumps(brief)
+
+
+@pytest.mark.parametrize(
+    "name, args",
+    [
+        ("customer_profile", {"customer_id": 5}),
+        ("bought_together", {"product": "heart"}),
+        ("bought_together", {}),
+        ("unusual_activity", {"period": "all"}),
+        ("business_brief", {}),
+    ],
+)
+def test_the_app_shows_and_exports_the_new_tools(tools, basket_store, monkeypatch, name, args):
+    from src.agent.graph import ToolStep, Turn
+    from src.ui.chat import _ideas
+    from src.ui.export import conversation_tables, to_excel
+    from src.ui.results import TOOL_TITLES, result_chart, result_table
+
+    if name == "bought_together":
+        monkeypatch.setattr(registry, "get_store", lambda: basket_store)
+    result = tools[name].invoke(args)
+    table = result_table(name, result)
+    assert table is not None and len(table) > 0
+    # A chart where there is a shape to see; the brief and the top pairs are tables only.
+    charted = name != "business_brief" and args != {}
+    assert (result_chart(name, result) is not None) == charted
+    step = ToolStep(name, args, result)
+    assert _ideas(step)  # follow-up questions under the answer
+    sheets = conversation_tables([("?", Turn("...", [step]))])
+    assert list(sheets) == [f"1 {TOOL_TITLES[name].split(' (')[0]}"]
+    assert to_excel(sheets)

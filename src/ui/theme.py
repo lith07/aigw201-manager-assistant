@@ -96,6 +96,10 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 .st-key-page-header [data-testid="stPopoverButton"]:hover { background: rgba(127, 127, 127, 0.12); }
 .st-key-page-header [data-testid="stPopoverButton"] div[aria-hidden="true"] { display: none; }
 .st-key-page-header button [data-testid="stIconMaterial"] { font-size: 1.4rem; }
+.st-key-header-brief button {
+    height: 2.6rem; min-height: 2.6rem; padding: 0 1.05rem; border-radius: 999px; border: none;
+    margin-right: 0.35rem; font-weight: 600; white-space: nowrap;
+}
 .st-key-alerts button { position: relative; }
 .st-key-alerts button::after {
     content: ""; position: absolute; top: 0.6rem; right: 0.65rem; width: 0.45rem;
@@ -146,9 +150,11 @@ h1, h2, h3 { letter-spacing: -0.02em; }
     border-bottom: 1px solid rgba(127, 127, 127, 0.14); }
 .people tr:last-child td { border-bottom: none; }
 .people .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.people .who { display: flex; align-items: center; gap: 0.85rem; }
-.people .name { font-weight: 600; }
-.people .sub { opacity: 0.6; font-size: 0.8rem; margin-top: 0.1rem; }
+.who { display: flex; align-items: center; gap: 0.85rem; }
+.who .name { font-weight: 600; }
+.people .name a { color: inherit; text-decoration: none; }
+.people .name a:hover { text-decoration: underline; }
+.who .sub, .people .sub { opacity: 0.6; font-size: 0.8rem; margin-top: 0.1rem; }
 .people .reason { opacity: 0.75; font-size: 0.82rem; }
 .tile { width: 2.6rem; height: 2.6rem; border-radius: 0.8rem; display: flex; flex: none;
     align-items: center; justify-content: center; color: #fff; font-weight: 700;
@@ -395,12 +401,23 @@ def people_table(headers: list[tuple[str, bool]], rows: list[list[str]]) -> str:
     return f'<table class="people"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
 
 
-def who(title: str, subtitle: str, colour: str, badge: str | None = None) -> str:
-    """The first cell of a people table: an icon tile, a name and a line under it."""
+def who(
+    title: str, subtitle: str, colour: str, badge: str | None = None, href: str | None = None
+) -> str:
+    """The first cell of a people table: an icon tile, a name (a link with `href`) and a line
+    under it."""
+    name = esc(title)
+    if href:
+        name = f'<a href="{esc(href)}" target="_self">{name}</a>'
     return (
         f'<div class="who">{tile(badge or initials(title), colour)}<div>'
-        f'<div class="name">{esc(title)}</div><div class="sub">{esc(subtitle)}</div></div></div>'
+        f'<div class="name">{name}</div><div class="sub">{esc(subtitle)}</div></div></div>'
     )
+
+
+def profile_link(customer_id: int) -> str:
+    """The Customers page opened on this customer."""
+    return f"customers?id={int(customer_id)}"
 
 
 def model_chip(online: bool, model: str) -> str:

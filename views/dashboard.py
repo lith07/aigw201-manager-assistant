@@ -11,27 +11,45 @@ from collections.abc import Callable
 
 import streamlit as st
 
-from src.ui import layout, resources, theme
+from src.ui import export, layout, resources, theme
 from src.ui.dashboard import (
     PERIOD_HELP,
     PERIODS,
     actual_and_forecast,
     donut_chart,
     forecast_chart,
+    insights_sheets,
     questions,
     ranking_chart,
     revenue_chart,
     segments_frame,
+    watch_chart,
     year_over_year,
 )
-
-layout.page_header("Insights", "From the sales data and the ML models, up to 9 Dec 2011.")
-layout.sidebar_footer()
 
 period = st.session_state.get("period") or "12M"
 tool_period, words, title_words = PERIODS[period]
 asks = questions(words)
 data = resources.dashboard_panels(tool_period)
+
+
+def export_button() -> None:
+    st.download_button(
+        "",
+        export.to_excel(insights_sheets(data, title_words)),
+        file_name="insights.xlsx",
+        mime=export.EXCEL_MIME,
+        icon=":material/download:",
+        type="tertiary",
+        help="Export every table on this page to Excel",
+        key="export-insights",
+    )
+
+
+layout.page_header(
+    "Insights", "From the sales data and the ML models, up to 9 Dec 2011.", extra=export_button
+)
+layout.sidebar_footer()
 
 
 def card_header(title: str, key: str, extra: Callable[[], None] | None = None) -> None:
@@ -158,6 +176,7 @@ with st.container(border=True, key="card-customers"):
                     f"Customer {item['customer_id']}",
                     " · ".join(str(x) for x in (segment, item.get("country")) if x),
                     theme.segment_colour(segment),
+                    href=theme.profile_link(item["customer_id"]),
                 ),
                 f"£{item['revenue_gbp']:,.0f}",
                 f"{item.get('orders', ''):,}" if item.get("orders") is not None else "",
@@ -173,7 +192,10 @@ with st.container(border=True, key="card-customers"):
                 rows,
             )
         )  # fmt: skip
-        st.caption("Segment and chance of leaving come from the ML models.")
+        st.caption(
+            "Segment and chance of leaving come from the ML models. Click a customer for "
+            "their profile."
+        )
 
 # --- row 3: top products | top countries ------------------------------------------------------
 
@@ -199,7 +221,76 @@ with right, st.container(border=True, key="card-countries", height="stretch"):
         st.altair_chart(chart, width="stretch")
     st.caption("The UK is the shop's home market and brings most of its revenue.")
 
-# --- row 4: customers most at risk --------------------------------------------------------
+# --- row 4: unusual days (anomaly model) | products bought together (basket analysis) ---------
+
+left, right = st.columns(2, gap="medium")
+with left, st.container(border=True, key="card-unusual", height="stretch"):
+    card_header("Unusual days", "unusual")
+    st.html(
+        theme.legend(
+            [(theme.INDIGO, "Revenue", ""), (theme.GREY, "Usual for that weekday", ""),
+             (theme.CORAL, "Unusual", "")],
+            row=True,
+        )
+    )  # fmt: skip
+    watched = resources.watch()
+    st.altair_chart(watch_chart(watched), width="stretch")
+    flagged = watched[watched["unusual"]]
+    if len(flagged):
+        days = ", ".join(f"{d:%a} {d.day} {d:%b}" for d in flagged["date"])
+        st.caption(f"Flagged in the last 3 months: {days}. Isolation Forest on each day's "
+                   "revenue, orders and order size against the same weekday.")  # fmt: skip
+    else:
+        st.caption("No unusual day in the last 3 months (Isolation Forest).")
+
+product_codes = resources.basket_products()
+
+
+def product_label(code: str) -> str:
+    return "All products: top pairs" if not code else resources.product_name(code).capitalize()
+
+
+with right, st.container(border=True, key="card-baskets", height="stretch"):
+    card_header("Bought together", "baskets")
+    chosen = st.selectbox(
+        "Product",
+        ["", *product_codes],
+        format_func=product_label,
+        key="basket-product",
+        label_visibility="collapsed",
+        help="The 40 most ordered products of the last 12 months",
+    )
+    together = resources.bought_together(chosen)
+    rows = []
+    if chosen:
+        for item in together.get("also_bought", []):
+            rows.append(
+                [
+                    theme.who(item["product"].capitalize(), f"{item['orders_together']:,} orders "
+                              f"together · lift {item['lift']}", theme.SKY, badge="+"),
+                    theme.risk_bar(item["in_pct_of_its_orders"] / 100, "#c9dcf5"),
+                ]
+            )  # fmt: skip
+        headers = [("Also bought", False), ("In % of its orders", False)]
+    else:
+        for item in together.get("top_pairs", []):
+            rows.append(
+                [
+                    theme.who(item["if_bought"].capitalize(),
+                              "+ " + item["also_bought"].capitalize(), theme.INDIGO, badge="+"),
+                    f"{item['orders_together']:,}",
+                    f"{item['lift']}x",
+                ]
+            )  # fmt: skip
+        headers = [("Pair", False), ("Orders", True), ("Lift", True)]
+    if rows:
+        st.html(theme.people_table(headers, rows))
+    st.caption(
+        f"Apriori association rules on {together.get('orders_analysed', 0):,} orders of the last "
+        "12 months. Lift 2x = twice as likely as in any order."
+    )
+
+# --- row 5: customers most at risk --------------------------------------------------------
 
 with st.container(border=True, key="card-at-risk"):
     card_header("Customers most at risk of leaving", "at_risk")
@@ -219,6 +310,7 @@ with st.container(border=True, key="card-at-risk"):
                         if x
                     ),
                     theme.segment_colour(item.get("segment")),
+                    href=theme.profile_link(item["customer_id"]),
                 ),
                 f"£{item.get('spend_last_12_months_gbp', 0):,.0f}",
                 theme.risk_bar(probability, theme.risk_colour(probability)),

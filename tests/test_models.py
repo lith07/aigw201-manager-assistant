@@ -177,3 +177,80 @@ def test_save_and_load_roundtrip(tmp_path):
         load_model("forecast", tmp_path)
     with pytest.raises(KeyError):
         save_model({}, "unknown", tmp_path)
+
+
+# --- market basket analysis (Apriori) -------------------------------------------------------
+
+
+@pytest.fixture
+def basket_rows() -> pd.DataFrame:
+    """20 orders worked out by hand: A and B together in 8, A+B+C in 4, C alone in 4, D in 1."""
+    orders = [["A", "B"]] * 4 + [["A", "B", "C"]] * 4 + [["A"]] * 2 + [["C"]] * 4
+    orders += [["B"]] * 4 + [["D"]] + [["C", "D"]]
+    rows = [
+        {"invoice": str(n), "stock_code": code, "description": f"PRODUCT {code}"}
+        for n, items in enumerate(orders)
+        for code in items
+    ]
+    return pd.DataFrame(rows)
+
+
+def test_apriori_counts_itemsets_level_by_level(basket_rows):
+    from src.models.baskets import apriori, build_baskets
+
+    baskets = build_baskets(basket_rows)
+    assert baskets.n == 20
+    sets = apriori(baskets, min_support=0.15, min_count=1)
+    named = {
+        tuple(baskets.codes[i] for i in items): count
+        for items, count in zip(sets["items"], sets["count"], strict=True)
+    }
+    assert named[("A",)] == 10 and named[("B",)] == 12 and named[("C",)] == 9
+    assert ("D",) not in named  # 2 orders of 20 = 10%, below 15%
+    assert named[("A", "B")] == 8 and named[("A", "B", "C")] == 4
+    assert ("C", "D") not in named  # D is not frequent, so no set with D is counted
+
+
+def test_rules_have_confidence_and_lift(basket_rows):
+    from src.models.baskets import apriori, association_rules, build_baskets, rules_for_product
+
+    baskets = build_baskets(basket_rows)
+    rules = association_rules(apriori(baskets, min_support=0.15, min_count=1), baskets, 0.3)
+    code = {c: i for i, c in enumerate(baskets.codes)}
+    a_to_b = rules[(rules["antecedent"] == (code["A"],)) & (rules["consequent"] == code["B"])]
+    assert a_to_b["confidence"].item() == pytest.approx(8 / 10)
+    assert a_to_b["lift"].item() == pytest.approx((8 / 10) / (12 / 20))
+    ab_to_c = rules[
+        (rules["antecedent"] == (code["A"], code["B"])) & (rules["consequent"] == code["C"])
+    ]
+    assert ab_to_c["confidence"].item() == pytest.approx(4 / 8)
+    # One product: the same measures, whatever its support.
+    with_a = rules_for_product(baskets, "A", min_count=1)
+    first = with_a.iloc[0]
+    assert baskets.codes[int(first["consequent"])] == "B"
+    assert first["confidence"] == pytest.approx(0.8) and first["count"] == 8
+
+
+# --- anomaly detection (Isolation Forest) ---------------------------------------------------
+
+
+def test_isolation_forest_flags_a_planted_spike():
+    from src.models.anomaly import unusual_days, what_stands_out
+
+    rng = np.random.default_rng(RNG_SEED)
+    days = pd.bdate_range("2011-01-03", "2011-06-30")
+    rows = []
+    for n, day in enumerate(days):
+        for order in range(int(rng.integers(18, 23))):
+            rows.append((f"{n}-{order}", day, float(rng.uniform(80, 120))))
+    spike = days[100]
+    rows.append(("big", spike, 20_000.0))  # one huge order
+    tx = pd.DataFrame(rows, columns=["invoice", "invoice_date", "revenue"])
+
+    scored = unusual_days(tx)
+    assert scored.loc[spike, "unusual"]
+    assert scored.loc[spike, "largest_invoice"] == "big"
+    assert scored["score"].idxmin() == spike  # the most isolated day
+    notes = what_stands_out(scored.loc[spike])
+    assert notes[0].startswith("revenue") and "usual" in notes[0]
+    assert any("one order was" in note for note in notes)

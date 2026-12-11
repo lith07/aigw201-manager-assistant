@@ -10,8 +10,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pandas as pd
+
 from src.tools.customers import RISK_BANDS, churn_risk
 from src.tools.forecasting import revenue_forecast
+from src.tools.monitoring import recent_unusual_days
 from src.tools.sales import sales_summary, sales_trend
 from src.tools.store import DataStore
 from src.ui import theme
@@ -119,8 +122,9 @@ class Alert:
 
 
 def alerts(store: DataStore) -> list[Alert]:
-    """What a manager should know today: last month's revenue, the customers likely to leave
-    (the most valuable one by name) and the forecast for this month."""
+    """What a manager should know today: last month's revenue, any unusual day in the last 30
+    days (anomaly model), the customers likely to leave (the most valuable one by name) and the
+    forecast for this month."""
     summary = sales_summary(store, "last_month")
     month = _month(summary["period"])
     before = summary["vs_previous_period"]
@@ -147,6 +151,20 @@ def alerts(store: DataStore) -> list[Alert]:
             versus,
             "What were total sales last month, compared with the month before?",
         ),
+    ]
+    for day in recent_unusual_days(store)[:2]:
+        date = pd.Timestamp(day["date"])
+        found.append(
+            Alert(
+                "troubleshoot",
+                theme.VIOLET,
+                f"Unusual day: {date:%a} {date.day} {date:%b}",
+                f"{short_gbp(day['revenue_gbp'])}, {day['revenue_vs_usual_pct']:+.0f}% on a usual "
+                f"{date:%A}; " + (day["what_stands_out"][1:2] or [""])[0],
+                f"What was unusual about sales on {date.day} {date:%b %Y}?",
+            )
+        )
+    found += [
         Alert(
             "group_remove",
             theme.CORAL,

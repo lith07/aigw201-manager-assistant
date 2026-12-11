@@ -29,6 +29,7 @@ page = st.navigation(
     [
         st.Page("views/chat.py", title="Assistant", icon=":material/smart_toy:", default=True),
         st.Page("views/dashboard.py", title="Insights", icon=":material/space_dashboard:"),
+        st.Page("views/customers.py", title="Customers", icon=":material/badge:"),
         st.Page("views/settings.py", title="Settings", icon=":material/settings:"),
     ],
     position="sidebar",

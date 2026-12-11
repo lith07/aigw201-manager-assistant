@@ -12,6 +12,8 @@ import streamlit as st
 import src.tools as tools
 from src.agent import graph, llm
 from src.config import get_settings
+from src.tools.customers import customer_profile as profile_tool
+from src.tools.products import bought_together as bought_together_tool
 from src.ui import dashboard, overview
 from src.ui.history import History
 
@@ -43,6 +45,44 @@ def alerts() -> list[overview.Alert]:
 @st.cache_data(show_spinner="Reading the data...")
 def dashboard_panels(period: str) -> dict[str, dict]:
     return dashboard.panels(tools.get_store(), period)
+
+
+@st.cache_data(show_spinner=False)
+def customer_options():
+    """Every known customer (country and segment), biggest all-time spenders first."""
+    customers = tools.get_store().customers
+    return customers.sort_values("monetary", ascending=False)[["country", "segment"]]
+
+
+@st.cache_data(show_spinner="Building the profile...")
+def customer_profile(customer_id: int) -> dict:
+    return profile_tool(tools.get_store(), customer_id)
+
+
+@st.cache_data(show_spinner=False)
+def watch() -> object:
+    """The last trading days with the anomaly model's flags (Insights)."""
+    return dashboard.watch_frame(tools.get_store().unusual_days)
+
+
+@st.cache_data(show_spinner="Finding products bought together...")
+def bought_together(product: str = "") -> dict:
+    return bought_together_tool(tools.get_store(), product, top_n=6)
+
+
+@st.cache_data(show_spinner=False)
+def product_name(code: str) -> str:
+    return str(tools.get_store().products.at[code, "product"])
+
+
+@st.cache_data(show_spinner=False)
+def basket_products() -> list[str]:
+    """Products to pick on Insights: the 40 most ordered in the last 12 months."""
+    store = tools.get_store()
+    baskets, _ = store.basket_rules(store.period("last_12_months"))
+    counts = baskets.matrix.sum(axis=0).A1
+    top = counts.argsort()[::-1][:40]
+    return [str(baskets.codes[i]) for i in top]
 
 
 @st.cache_data(ttl=30, show_spinner=False)

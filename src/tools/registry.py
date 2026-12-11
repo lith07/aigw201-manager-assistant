@@ -16,9 +16,11 @@ from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.tools.common import ToolInputError
-from src.tools.customers import churn_risk, customer_segments
+from src.tools.customers import churn_risk, customer_profile, customer_segments
 from src.tools.forecasting import revenue_forecast
+from src.tools.monitoring import business_brief, unusual_activity
 from src.tools.periods import PERIOD_HELP
+from src.tools.products import bought_together
 from src.tools.sales import sales_summary, sales_trend, top_performers
 from src.tools.store import get_store
 
@@ -103,6 +105,40 @@ class RevenueForecastArgs(_Args):
     months: int = Field(2, ge=1, le=3, description="Months to forecast, starting this month.")
 
 
+class CustomerProfileArgs(_Args):
+    customer_id: int = Field(description="One customer ID from the question or a tool result.")
+
+    @field_validator("customer_id", mode="before")
+    @classmethod
+    def _accept_text(cls, value):
+        """'customer 14646', '14646.0' or [14646] -> 14646."""
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if isinstance(value, str):
+            numbers = re.findall(r"\d+", value)
+            return int(numbers[0]) if numbers else value
+        return value
+
+
+class BoughtTogetherArgs(_Args):
+    product: str = Field(
+        "",
+        description="Product name (words from it are enough, e.g. 'white hanging heart') or "
+        "stock code. Empty = the pairs bought together most often across the shop.",
+    )
+    period: str = Field("last_12_months", description=PERIOD)
+    top_n: int = Field(8, ge=1, le=20, description="How many to list (1-20).")
+
+
+class UnusualActivityArgs(_Args):
+    period: str = Field("last_90_days", description=PERIOD)
+    top_n: int = Field(5, ge=1, le=10, description="Most unusual days to list (1-10).")
+
+
+class NoArgs(_Args):
+    pass
+
+
 def _tool(func: Callable, name: str, args: type[BaseModel], description: str) -> BaseTool:
     def run(**kwargs) -> dict:
         try:
@@ -170,6 +206,44 @@ ALL_TOOLS: list[BaseTool] = [
         "ML forecast model, compared with the same month last year, plus the model's "
         "backtest accuracy. Use for: 'How much will we sell next month?', 'Will December beat "
         "last year?'. Total revenue only, not per country or product.",
+    ),
+    _tool(
+        customer_profile,
+        "customer_profile",
+        CustomerProfileArgs,
+        "The full profile of ONE customer: country, segment (ML), first and last order, orders "
+        "and spend (all time and last 12 months), spend per month, favourite products and churn "
+        "risk with its reasons (ML). Use for: 'Tell me about customer 14646', 'What does "
+        "customer 12347 usually buy?', 'How is our biggest customer doing?' (after a tool gave "
+        "its ID).",
+    ),
+    _tool(
+        bought_together,
+        "bought_together",
+        BoughtTogetherArgs,
+        "Market basket analysis (Apriori association rules): which products are bought in the "
+        "same orders. With a product: what customers buy with it, for cross-selling and "
+        "bundles. Without: the pairs of products bought together most often. Use for: 'What do "
+        "customers buy with the REGENCY CAKESTAND?', 'Which products sell well together?', "
+        "'Bundle ideas?'.",
+    ),
+    _tool(
+        unusual_activity,
+        "unusual_activity",
+        UnusualActivityArgs,
+        "Finds unusual trading days with the anomaly detection model (Isolation Forest): days "
+        "whose revenue, orders or order size were far from usual for that weekday, with what "
+        "stood out and the biggest order. Use for: 'Anything unusual in sales lately?', 'Why "
+        "was 14 Nov 2011 so high?', 'Any odd days last month?'.",
+    ),
+    _tool(
+        business_brief,
+        "business_brief",
+        NoArgs,
+        "Every key figure for a short brief in one call: last month against the month before "
+        "and last year, this month so far, this month's forecast, top products and countries, "
+        "customers at risk and unusual days. Use ONLY when the manager asks for a brief, an "
+        "overview or how the business is doing in general.",
     ),
 ]
 TOOLS_BY_NAME = {tool.name: tool for tool in ALL_TOOLS}

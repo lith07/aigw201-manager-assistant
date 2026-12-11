@@ -6,12 +6,16 @@ customer); later calls reuse what is cached here.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import difflib
+import re
+from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
 
 import pandas as pd
 
 from src.config import get_settings
+from src.models import anomaly
+from src.models import baskets as basket_model
 from src.models import churn as churn_model
 from src.models import forecast as forecast_model
 from src.models.segmentation import assign_segments
@@ -46,6 +50,7 @@ class DataStore:
     segmentation: dict
     churn: dict
     forecast: dict
+    _baskets: dict = field(default_factory=dict, repr=False)  # period dates -> mined rules
 
     def __post_init__(self) -> None:
         dates = self.transactions["invoice_date"]
@@ -85,6 +90,39 @@ class DataStore:
         if is_blank(name):
             return None
         return match_name(name, self.segment_names, "segment")
+
+    def product(self, text: str | None) -> str:
+        """The stock code of a product named by its code or by words of its description.
+
+        Several matches: the most ordered one (the others are in `product_matches`)."""
+        if is_blank(text):
+            raise ToolInputError("Name a product, e.g. 'WHITE HANGING HEART T-LIGHT HOLDER'.")
+        matches = self.product_matches(text)
+        if matches:
+            return matches[0]
+        names = self.products["product"].head(2000).tolist()
+        close = difflib.get_close_matches(str(text).upper(), names, n=3, cutoff=0.5)
+        hint = f" Did you mean: {'; '.join(close)}?" if close else ""
+        raise ToolInputError(
+            f"No product matches '{text}'.{hint} Use words from the product name, or its "
+            "stock code from a tool result."
+        )
+
+    def product_matches(self, text: str) -> list[str]:
+        """Stock codes whose description holds every word of `text`, most ordered first."""
+        products = self.products
+        code = str(text).strip().upper()
+        if code in products.index:
+            return [code]
+        names = products["product"].str.lower()
+        words = re.findall(r"[a-z0-9]+", str(text).lower())
+        for variant in (words, [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in words]):
+            mask = pd.Series(bool(variant), index=products.index)
+            for word in variant:
+                mask &= names.str.contains(word, regex=False)
+            if mask.any():
+                return products.index[mask].tolist()
+        return []
 
     def select(self, period: Period, country: str | None = None) -> pd.DataFrame:
         rows = self.transactions
@@ -127,6 +165,30 @@ class DataStore:
     @cached_property
     def daily_revenue(self) -> pd.Series:
         return forecast_model.daily_revenue(self.transactions)
+
+    @cached_property
+    def products(self) -> pd.DataFrame:
+        """One row per stock code: its name and how many orders had it, most ordered first."""
+        groups = self.transactions.groupby("stock_code")
+        table = pd.DataFrame(
+            {"product": groups["description"].first(), "orders": groups["invoice"].nunique()}
+        )
+        return table.sort_values("orders", ascending=False)
+
+    @cached_property
+    def unusual_days(self) -> pd.DataFrame:
+        """Every trading day scored by the anomaly model (src/models/anomaly.py)."""
+        return anomaly.unusual_days(self.transactions)
+
+    def basket_rules(self, period: Period) -> tuple[basket_model.Baskets, pd.DataFrame]:
+        """Orders as baskets and the association rules mined from them (cached per period)."""
+        key = f"{period.start:%Y-%m-%d}:{period.end:%Y-%m-%d}"
+        if key not in self._baskets:
+            baskets = basket_model.build_baskets(self.select(period))
+            itemsets = basket_model.apriori(baskets)
+            rules = basket_model.association_rules(itemsets, baskets)
+            self._baskets[key] = (baskets, rules)
+        return self._baskets[key]
 
     def customer_ids(self, ids: list[int]) -> tuple[list[int], list[int]]:
         """Split requested IDs into known and unknown customers."""

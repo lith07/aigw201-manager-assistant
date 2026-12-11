@@ -5,7 +5,7 @@ from __future__ import annotations
 import pandas as pd
 
 from src.models.churn import churn_drivers
-from src.tools.common import ToolInputError, money, pct
+from src.tools.common import ToolInputError, money, pct, pct_change
 from src.tools.store import DataStore
 
 # What each segment name means and what a manager can do about it.
@@ -262,3 +262,84 @@ def _scored_rows(store: DataStore, rows: pd.DataFrame) -> list[dict]:
             }
         )
     return out
+
+
+def customer_profile(store: DataStore, customer_id: int) -> dict:
+    """Everything about one customer: buying history, segment, churn risk and favourite products."""
+    known, _ = store.customer_ids([int(customer_id)])
+    cid = known[0]
+    info = store.customers.loc[cid]
+    rows = store.transactions[store.transactions["customer_id"] == cid]
+    orders = rows.groupby("invoice").agg(date=("invoice_date", "min"), revenue=("revenue", "sum"))
+    spend = float(orders["revenue"].sum())
+    rank = int((store.customers["monetary"] > info["monetary"]).sum()) + 1
+
+    year_ago = store.snapshot - pd.DateOffset(years=1)
+    two_years_ago = store.snapshot - pd.DateOffset(years=2)
+    recent = orders[orders["date"] >= year_ago]
+    before = orders[(orders["date"] >= two_years_ago) & (orders["date"] < year_ago)]
+
+    months = pd.period_range(store.today - pd.DateOffset(months=11), store.today, freq="M")
+    monthly = orders.groupby(orders["date"].dt.to_period("M"))["revenue"].sum()
+    monthly = monthly.reindex(months, fill_value=0.0)
+
+    products = rows.groupby("stock_code").agg(
+        product=("description", "first"),
+        units=("quantity", "sum"),
+        orders=("invoice", "nunique"),
+        spend=("revenue", "sum"),
+    )
+    favourites = products.sort_values("spend", ascending=False).head(5)
+
+    result = {
+        "customer_id": cid,
+        "country": info["country"],
+        "segment": info["segment"],
+        **_guide(info["segment"]),
+        "first_order": f"{orders['date'].min():%Y-%m-%d}",
+        "last_order": f"{orders['date'].max():%Y-%m-%d}",
+        "days_since_last_order": int(info["recency"]),
+        "all_time": {
+            "orders": int(len(orders)),
+            "spend_gbp": money(spend),
+            "average_order_value_gbp": money(spend / len(orders)),
+            "different_products": int(len(products)),
+            "spend_rank": f"{rank:,} of {len(store.customers):,} customers",
+        },
+        "last_12_months": {
+            "orders": int(len(recent)),
+            "spend_gbp": money(recent["revenue"].sum()),
+            "spend_change_vs_year_before_pct": pct_change(
+                recent["revenue"].sum(), before["revenue"].sum()
+            ),
+        },
+        "monthly_spend": [
+            {"month": f"{month.start_time:%Y-%m}", "spend_gbp": money(value)}
+            for month, value in monthly.items()
+        ],
+        "top_products": [
+            {
+                "stock_code": str(code),
+                "product": row["product"],
+                "units": int(row["units"]),
+                "orders": int(row["orders"]),
+                "spend_gbp": money(row["spend"]),
+            }
+            for code, row in favourites.iterrows()
+        ],
+    }
+    if cid in store.churn_scores.index:
+        scored = _scored_rows(store, store.churn_scores.loc[[cid]])[0]
+        result["churn"] = {
+            "churn_probability": scored["churn_probability"],
+            "risk": scored["risk"],
+            "raises_risk": scored["raises_risk"],
+            "lowers_risk": scored["lowers_risk"],
+        }
+    else:
+        result["churn"] = {"risk": "not scored: no order in the last 12 months (already lapsed)"}
+    result["notes"] = (
+        "Segment and churn come from the ML models; churn probability 0.5 (50%) or more = "
+        f"predicted to stop buying in the next 90 days. Data up to {store.today:%Y-%m-%d}."
+    )
+    return result

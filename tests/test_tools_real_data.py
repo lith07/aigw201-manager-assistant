@@ -125,6 +125,32 @@ def test_alerts_on_the_real_data(store):
     assert titles[-1] == "Dec 2011 forecast: £953K"
 
 
+def test_new_tools_on_the_real_data(store):
+    from src.tools.customers import customer_profile
+    from src.tools.monitoring import business_brief, unusual_activity
+    from src.tools.products import bought_together
+
+    profile = customer_profile(store, 14646)
+    assert (profile["country"], profile["segment"]) == ("Netherlands", "Champions")
+    assert profile["top_products"][0]["product"] == "ROUND SNACK BOXES SET OF4 WOODLAND"
+
+    heart = bought_together(store, "white hanging heart")
+    assert heart["product"]["stock_code"] == "85123A"
+    assert heart["also_bought"][0]["product"] == "RED HANGING HEART T-LIGHT HOLDER"
+    pairs = bought_together(store)["top_pairs"]
+    assert {pairs[0]["if_bought"], pairs[0]["also_bought"]} == {
+        "JUMBO BAG PINK POLKADOT",
+        "JUMBO BAG RED RETROSPOT",
+    }
+
+    unusual = unusual_activity(store, "last_90_days")
+    assert "2011-11-14" in [d["date"] for d in unusual["days"]]
+
+    brief = business_brief(store)
+    assert brief["last_month"]["revenue_gbp"] == 1439148.89
+    assert brief["forecast_this_month"]["forecast_total_gbp"] == 953385.84
+
+
 def test_next_questions_after_every_tool_on_the_real_data(store):
     from src.agent.graph import ToolStep, Turn
     from src.tools.customers import churn_risk, customer_segments

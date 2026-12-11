@@ -13,10 +13,11 @@ import streamlit as st
 
 from src.config import get_settings
 from src.ui import resources, theme
-from src.ui.chat import new_thread_id
+from src.ui.chat import BRIEF_QUESTION, new_thread_id
 
 CHAT_PAGE = "views/chat.py"
 INSIGHTS_PAGE = "views/dashboard.py"
+CUSTOMERS_PAGE = "views/customers.py"
 SETTINGS_PAGE = "views/settings.py"
 
 
@@ -83,6 +84,7 @@ def _user_menu() -> None:
         st.markdown("**Retail manager**")
         st.caption("Online Retail II · data up to 9 Dec 2011")
         st.page_link(INSIGHTS_PAGE, label="Insights", icon=":material/space_dashboard:")
+        st.page_link(CUSTOMERS_PAGE, label="Customers", icon=":material/badge:")
         st.page_link(CHAT_PAGE, label="Assistant", icon=":material/smart_toy:")
         st.page_link(SETTINGS_PAGE, label="Settings", icon=":material/settings:")
         st.divider()
@@ -112,6 +114,15 @@ def page_header(
         ):
             if extra:
                 extra()
+            st.button(
+                "Brief me",
+                key="header-brief",
+                icon=":material/summarize:",
+                type="primary",
+                help="A short brief on the business, written by the assistant",
+                on_click=ask_in_new_chat,
+                args=(BRIEF_QUESTION,),
+            )
             st.button(
                 "",
                 key="header-new-chat",

@@ -75,7 +75,7 @@ def test_next_questions_follow_the_last_answer():
     # A greeting used no tool: the starters fill in, without the question just asked.
     greeting_turn = [("What were total sales last month?", Turn("Hello!"))]
     assert "What were total sales last month?" not in next_questions(greeting_turn)
-    assert len(next_questions(greeting_turn)) == 2
+    assert len(next_questions(greeting_turn)) == 3  # four starters, one already asked
 
 
 def test_thinking_words_change_and_the_clock_reads_like_claude():

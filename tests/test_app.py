@@ -6,6 +6,7 @@ import json
 import re
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 import streamlit as st
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -18,7 +19,8 @@ import src.agent.graph as graph
 import src.tools as tools
 from src.agent import llm
 from src.config import PROJECT_ROOT
-from src.ui import overview
+from src.ui import overview, resources
+from src.ui.chat import BRIEF_QUESTION
 from src.ui.history import History
 
 
@@ -115,13 +117,13 @@ def answers(app: AppTest) -> list[str]:
     return [m.markdown[0].value for m in app.chat_message if m.name == "assistant"]
 
 
-def test_empty_conversation_opens_on_a_greeting_and_three_suggestions(monkeypatch, tmp_path):
+def test_empty_conversation_opens_on_a_greeting_and_four_suggestions(monkeypatch, tmp_path):
     app = start_app(monkeypatch, tmp_path)
     assert app.title[0].value == "Assistant"
     assert any(m.value.endswith(("morning", "afternoon", "evening")) for m in app.markdown)
     assert [c.key for c in app.chat_input] == ["first"]  # the big box in the middle
     [suggestions] = app.get("button_group")
-    assert len(suggestions.options) == 3
+    assert len(suggestions.options) == 4
     assert "qwen2.5:7b online" in " ".join(c.value for c in app.caption)
     assert conversations(app) == []  # nothing saved yet
 
@@ -246,10 +248,24 @@ def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):
                                     "likely_range_gbp": [0.9, 1.1]}]},
     }  # fmt: skip
     monkeypatch.setattr(dashboard, "panels", lambda store, period: panels)
+    days = pd.DataFrame(
+        {"revenue": [1.0, 5.0], "usual_revenue": [1.0, 1.0], "unusual": [False, True]},
+        index=pd.to_datetime(["2011-11-11", "2011-11-14"]),
+    )
+    monkeypatch.setattr(resources, "watch", lambda: dashboard.watch_frame(days))
+    monkeypatch.setattr(resources, "basket_products", lambda: ["85123A"])
+    monkeypatch.setattr(resources, "product_name", lambda code: "WHITE HANGING HEART")
+    pairs = {"orders_analysed": 100, "top_pairs": [
+        {"if_bought": "JUMBO BAG PINK", "also_bought": "JUMBO BAG RED", "orders_together": 8,
+         "lift": 6.3}]}  # fmt: skip
+    monkeypatch.setattr(resources, "bought_together", lambda product="": pairs)
     app.switch_page("views/dashboard.py").run()
     assert not app.exception
     assert app.title[0].value == "Insights"
     assert app.button(key="ask-products").label == "Ask"
+    assert app.button(key="ask-unusual").label == "Ask"
+    assert app.selectbox(key="basket-product").value == ""  # the top pairs of all products
+    assert any("Mon 14 Nov" in c.value for c in app.caption)  # the flagged day
     assert app.get("segmented_control")[0].value == "12M"  # the period for the rankings
     # An "Ask" button opens a new conversation with the card's question on the Assistant page.
     app.button(key="ask-products").click().run()
@@ -258,6 +274,47 @@ def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):
         app.chat_message[0].markdown[0].value == "Which products sold best in the last 12 months?"
     )
     assert answers(app) == ["Paper chains sold best."]
+
+
+PROFILE = {
+    "customer_id": 1, "country": "France", "segment": "Champions", "meaning": "Buy often.",
+    "suggested_action": "Reward and keep them.", "first_order": "2010-01-04",
+    "last_order": "2011-12-01", "days_since_last_order": 8,
+    "all_time": {"orders": 40, "spend_gbp": 12000.0, "average_order_value_gbp": 300.0,
+                 "different_products": 25, "spend_rank": "3 of 70 customers"},
+    "last_12_months": {"orders": 20, "spend_gbp": 6000.0, "spend_change_vs_year_before_pct": 5.0},
+    "monthly_spend": [{"month": "2011-11", "spend_gbp": 500.0},
+                      {"month": "2011-12", "spend_gbp": 200.0}],
+    "top_products": [{"stock_code": "22423", "product": "REGENCY CAKESTAND", "units": 12,
+                      "orders": 6, "spend_gbp": 153.0}],
+    "churn": {"churn_probability": 0.12, "risk": "low", "raises_risk": [],
+              "lowers_risk": ["orders in the last 12 months: 20"]},
+}  # fmt: skip
+
+
+def test_customers_page_shows_a_profile_and_asks_about_it(monkeypatch, tmp_path):
+    app = start_app(monkeypatch, tmp_path, AIMessage("A loyal French customer."), online=False)
+    options = pd.DataFrame(
+        {"country": ["France", "Germany"], "segment": ["Champions", "Hibernating"]}, index=[1, 2]
+    )
+    monkeypatch.setattr(resources, "customer_options", lambda: options)
+    monkeypatch.setattr(resources, "customer_profile", lambda customer_id: PROFILE)
+    app.switch_page("views/customers.py").run()
+    assert not app.exception
+    assert app.title[0].value == "Customers"
+    assert app.selectbox(key="customer").value == 1  # the biggest spender first
+    assert any("Reward and keep them." in c.value for c in app.caption)
+    app.button(key="ask-profile").click().run()
+    assert app.title[0].value == "Assistant"
+    assert app.chat_message[0].markdown[0].value == "Tell me about customer 1."
+    assert answers(app) == ["A loyal French customer."]
+
+
+def test_brief_button_asks_for_a_brief_in_a_new_conversation(monkeypatch, tmp_path):
+    app = start_app(monkeypatch, tmp_path, AIMessage("Sales were £1.44M in November."))
+    app.button(key="header-brief").click().run()
+    assert app.chat_message[0].markdown[0].value == BRIEF_QUESTION
+    assert answers(app) == ["Sales were £1.44M in November."]
 
 
 @pytest.fixture(autouse=True)

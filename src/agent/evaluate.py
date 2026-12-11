@@ -77,6 +77,39 @@ def has(**expected) -> ArgCheck:
     return check
 
 
+def customer_is(customer_id: int) -> ArgCheck:
+    def check(args: dict) -> bool:
+        return re.findall(r"\d+", str(args.get("customer_id", ""))) == [str(customer_id)]
+
+    return check
+
+
+def product_is(stock_code: str | None) -> ArgCheck:
+    """The product argument names this product (None: no product, the shop-wide pairs)."""
+
+    def check(args: dict) -> bool:
+        text = str(args.get("product", "")).strip()
+        if stock_code is None:
+            return text.lower() in {"", "none", "all", "any"}
+        try:
+            return get_store().product(text) == stock_code
+        except ToolInputError:
+            return False
+
+    return check
+
+
+def period_includes(day: str) -> ArgCheck:
+    def check(args: dict) -> bool:
+        try:
+            period = get_store().period(args.get("period", "last_90_days"))
+        except ToolInputError:
+            return False
+        return period.start <= pd.Timestamp(day) <= period.end
+
+    return check
+
+
 def both(*checks: ArgCheck) -> ArgCheck:
     return lambda args: all(check(args) for check in checks)
 
@@ -89,6 +122,7 @@ class Question:
     answer_has: list[str] = field(default_factory=list)  # any of these must be in the answer
     tools_optional: bool = False  # True: reusing earlier results without a tool is also fine
     new: bool = False  # written after the first run, to check that the fixes generalise
+    feature: bool = False  # tests a tool added later (profile, baskets, anomalies, brief)
 
 
 NOV_2011 = period_is("2011-11-01", "2011-11-30")
@@ -163,6 +197,39 @@ CONVERSATIONS: list[list[Question]] = [
                  {"top_performers": both(has(category="customer"),
                                          country_is("United Kingdom"), YEAR_2011)},
                  new=True),
+    ],
+    # --- questions for the tools added later ---------------------------------------------
+    [
+        Question("Give me a quick brief on how the business is doing.", ["business_brief"],
+                 answer_has=["1.44", "1,439"], feature=True),
+    ],
+    [
+        Question("Tell me about customer 14646.", ["customer_profile"],
+                 {"customer_profile": customer_is(14646)}, ["Netherlands"], feature=True),
+        Question("What does that customer buy most?", ["customer_profile"],
+                 answer_has=["SNACK BOX", "Snack Box", "snack box"], tools_optional=True,
+                 feature=True),
+    ],
+    [
+        Question("Who is our biggest customer this year? Show me their full profile.",
+                 ["top_performers", "customer_profile"],
+                 {"customer_profile": customer_is(14646)}, ["14646"], feature=True),
+    ],
+    [
+        Question("What do customers usually buy together with the white hanging heart "
+                 "t-light holder?", ["bought_together"],
+                 {"bought_together": product_is("85123A")},
+                 ["RED HANGING HEART", "Red Hanging Heart", "red hanging heart"], feature=True),
+    ],
+    [
+        Question("Which products are most often bought together? I'm looking for bundle ideas.",
+                 ["bought_together"], {"bought_together": product_is(None)},
+                 ["JUMBO BAG", "Jumbo Bag", "jumbo bag"], feature=True),
+    ],
+    [
+        Question("Was anything unusual in our sales over the last 3 months?",
+                 ["unusual_activity"], {"unusual_activity": period_includes("2011-11-14")},
+                 ["14 Nov", "Nov 14", "2011-11-14", "14th"], feature=True),
     ],
 ]  # fmt: skip
 
@@ -269,6 +336,7 @@ def run(stream: bool = False) -> list[dict]:
                 "conversation": number,
                 "question": question.text,
                 "new": question.new,
+                "feature": question.feature,
                 "expected_tools": question.tools,
                 "called": [{"tool": s.name, "args": s.args} for s in turn.steps],
                 **score(question, turn, evidence),
@@ -306,10 +374,17 @@ def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") ->
     for r in rows:
         called = ", ".join(c["tool"] for c in r["called"]) or "(none)"
         flags = " | ".join("ok" if r[k] else "**fail**" for k in CHECKS)
-        question = r["question"] + (" *" if r.get("new") else "")
+        mark = " *" if r.get("new") else " †" if r.get("feature") else ""
+        question = r["question"] + mark
         lines.append(f"| {r['conversation']} | {question} | {called} | {flags} | {r['seconds']}s |")
     if any(r.get("new") for r in rows):
         lines += ["", "\\* Written after the first run, to check the fixes on new wording."]
+    if any(r.get("feature") for r in rows):
+        lines += [
+            "",
+            "† Tests a tool added later: customer profile, products bought together, unusual "
+            "days or the brief.",
+        ]
     problems = [r for r in rows if not all(r[k] for k in CHECKS)]
     if problems:
         lines += ["", "## Failed checks", ""]

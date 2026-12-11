@@ -14,8 +14,13 @@ import pandas as pd
 from src.agent.graph import ToolStep, Turn
 from src.ui.results import TOOL_TITLES, call_label
 
+BRIEF_QUESTION = "Give me a short brief on how the business is doing."
+UNUSUAL_QUESTION = "Was anything unusual in our sales over the last 3 months?"
+BUNDLES_QUESTION = "Which products are most often bought together?"
+
 # Short starters for an empty conversation: (icon, label, question).
 STARTERS = [
+    (":material/summarize:", "Brief me", BRIEF_QUESTION),
     (":material/payments:", "Sales last month", "What were total sales last month?"),
     (
         ":material/group:",
@@ -188,6 +193,28 @@ def _ideas(step: ToolStep) -> list[str]:
             "Show me the monthly revenue trend for the last 12 months.",
             "What were total sales last month?",
         ]
+    if step.name == "customer_profile":
+        favourites = result.get("top_products") or []
+        ideas = (
+            [f"What do customers buy with the {favourites[0]['product']}?"] if favourites else []
+        )
+        return [*ideas, "Which of our customers are most at risk of leaving?"]
+    if step.name == "bought_together":
+        if result.get("also_bought"):
+            other = result["also_bought"][0]["product"]
+            return [f"What do customers buy with the {other}?", BUNDLES_QUESTION]
+        pairs = result.get("top_pairs") or []
+        ideas = [f"What do customers buy with the {pairs[0]['if_bought']}?"] if pairs else []
+        return [*ideas, f"Which products sold best{when}?"]
+    if step.name == "unusual_activity":
+        days = result.get("days") or []
+        customer = (days[0].get("largest_order") or {}).get("customer_id") if days else None
+        ideas = [f"Tell me about customer {customer}."] if customer else []
+        return [*ideas, "Show me daily sales for the last 30 days."]
+    if step.name == "business_brief":
+        at_risk = (result.get("customers_at_risk") or {}).get("most_valuable_at_risk") or []
+        ideas = [f"Tell me about customer {at_risk[0]['customer_id']}."] if at_risk else []
+        return [*ideas, UNUSUAL_QUESTION, "Which of our customers are most at risk of leaving?"]
     return []
 
 

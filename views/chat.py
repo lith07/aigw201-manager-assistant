@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from src.agent import graph, llm
 from src.agent.graph import ToolStep, Turn
 from src.config import PROJECT_ROOT, get_settings
-from src.ui import layout, resources
+from src.ui import export, layout, resources
 from src.ui.chat import (
     STARTERS,
     clock,
@@ -57,6 +57,7 @@ MAX_LISTED = 30  # conversations shown in the sidebar
 MENU = {
     "rename": ":material/edit: Rename",
     "download": ":material/download: Download as Markdown",
+    "excel": ":material/table_view: Download the tables (Excel)",
     "analyst": ":material/forward_to_inbox: Send to an analyst",
     "delete": ":material/delete: Delete",
 }
@@ -236,6 +237,27 @@ def download_dialog(name: str, markdown: str) -> None:
     )
 
 
+@st.dialog("Download the tables")
+def excel_dialog(name: str, turns: list[tuple[str, Turn]]) -> None:
+    sheets = export.conversation_tables(turns)
+    if not sheets:
+        st.caption("No answer in this conversation used a table yet.")
+        return
+    st.caption(
+        f"An Excel workbook with {len(sheets)} sheet{'s' * (len(sheets) > 1)}: the table behind "
+        "each answer, named by question number."
+    )
+    st.download_button(
+        "Download",
+        export.to_excel(sheets),
+        file_name=f"{name[:40].strip().replace(' ', '-').lower() or 'conversation'}.xlsx",
+        mime=export.EXCEL_MIME,
+        icon=":material/download:",
+        type="primary",
+        on_click="ignore",
+    )
+
+
 @st.dialog("Send to an analyst")
 def analyst_dialog(name: str) -> None:
     st.markdown(
@@ -294,6 +316,8 @@ def show_conversation_header(name: str) -> None:
                 rename_dialog(thread, name)
             elif choice == "download":
                 download_dialog(name, to_markdown(name, turns, datetime.now()))
+            elif choice == "excel":
+                excel_dialog(name, turns)
             elif choice == "analyst":
                 analyst_dialog(name)
             elif choice == "delete":
@@ -302,7 +326,7 @@ def show_conversation_header(name: str) -> None:
     layout.page_header("Assistant", name, extra=badge_and_menu, on_chat_page=True)
 
 
-def show_step(step: ToolStep) -> None:
+def show_step(step: ToolStep, key: str) -> None:
     st.markdown(f"**{tool_name(step.name)}** &nbsp; `{call_label(step.name, step.args)}`")
     error = error_of(step.result)
     if error:
@@ -324,8 +348,35 @@ def show_step(step: ToolStep) -> None:
                 readable = st.column_config.NumberColumn(format="localized")
                 columns = dict.fromkeys(number_columns(table), readable)
                 st.dataframe(table, hide_index=True, column_config=columns)
+                download_table(step.name, table, key)
             else:
                 st.json(step.result, expanded=1)
+
+
+def download_table(name: str, table, key: str) -> None:
+    """CSV and Excel copies of a Sources table."""
+    file = name.replace("_", "-")
+    with st.container(horizontal=True, gap="small"):
+        st.download_button(
+            "CSV",
+            export.to_csv(table),
+            file_name=f"{file}.csv",
+            mime="text/csv",
+            icon=":material/download:",
+            type="tertiary",
+            on_click="ignore",
+            key=f"csv-{key}",
+        )
+        st.download_button(
+            "Excel",
+            export.to_excel({tool_name(name): table}),
+            file_name=f"{file}.xlsx",
+            mime=export.EXCEL_MIME,
+            icon=":material/download:",
+            type="tertiary",
+            on_click="ignore",
+            key=f"xlsx-{key}",
+        )
 
 
 def copy_button(text: str) -> None:
@@ -383,8 +434,8 @@ def show_answer(index: int, question: str, turn: Turn, seconds: float | None) ->
     if turn.steps:
         names = ", ".join(dict.fromkeys(tool_name(s.name) for s in turn.steps))
         with st.expander(f"Sources ({len(turn.steps)}): {names}", icon=":material/database:"):
-            for step in turn.steps:
-                show_step(step)
+            for number, step in enumerate(turn.steps):
+                show_step(step, f"{index}-{number}")
     show_actions(index, question, turn, seconds)
 
 

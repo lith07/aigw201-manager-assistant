@@ -5,6 +5,7 @@ An MVP chatbot that helps a retail manager. It can:
 1. **Chat in English** and remember the conversation (follow-up questions work).
 2. **Analyse sales data** (e.g. "What were total sales last month?", "Top 5 countries by revenue?").
 3. **Run ML models** (customer segments, churn prediction, next-month revenue forecast).
+4. **Help with everyday decisions:** a one-click business brief, a profile of any customer, the products bought together (market basket analysis) and the unusual trading days (anomaly detection), with every table downloadable for Excel.
 
 The LLM decides by itself when to call a Python tool (**function calling**), runs it, and explains the result.
 
@@ -54,19 +55,22 @@ The raw file is **not** stored in git. To run anything locally, put it in `data/
 AIGW201/
 ├── app.py                 # Streamlit app (Step 8): streamlit run app.py
 ├── views/                 # the app's pages: chat.py (Assistant), dashboard.py (Insights),
-│                          # settings.py
+│                          # customers.py (Customers), settings.py
 ├── assets/logo.svg        # the app's logo (sidebar and browser tab)
 ├── .streamlit/config.toml # theme (light + dark); app listens on localhost only
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
 │   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
-│   ├── models/            # segmentation, churn, forecast + save/load (Step 4)
+│   ├── models/            # segmentation, churn, forecast + save/load (Step 4); market
+│   │                      # baskets (Apriori) and unusual days (Isolation Forest)
 │   ├── viz.py             # shared chart style for report figures
-│   ├── tools/             # 6 functions the LLM can call: sales analysis + the 3 ML models (Step 5)
+│   ├── tools/             # 10 functions the LLM can call: sales analysis, the ML models,
+│   │                      # customer profile, bought together, unusual days, the brief
 │   ├── agent/             # LangGraph agent + memory + live evaluation (Step 7)
 │   └── ui/                # app helpers: theme (colours, CSS, chart axes), shared header,
 │                          # charts and tables, headline cards and alerts, follow-up
-│                          # questions, Markdown export, Insights data, history (Step 8)
+│                          # questions, Markdown, CSV and Excel export, Insights data,
+│                          # history (Step 8)
 ├── notebooks/             # Kaggle notebooks: EDA, training, Ollama server
 ├── models/                # trained .joblib models
 ├── data/                  # raw + processed data (git-ignored)
@@ -124,16 +128,16 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 3. Check the connection: `python -m src.agent.llm` should print two `OK` lines (model found, tool call works).
 4. Start the app: `streamlit run app.py` (in the activated `.venv`; without it, run `.\.venv\Scripts\python -m streamlit run app.py`), then open http://localhost:8501. The first start takes about 20 seconds (it loads the data and models and scores every active customer once).
 
-**What the app does** (three pages in the sidebar: **Assistant**, **Insights** and **Settings**)
+**What the app does** (four pages in the sidebar: **Assistant**, **Insights**, **Customers** and **Settings**)
 
 *Assistant*, laid out like a modern AI chat app:
 
-- **Start screen:** a greeting, a large chat box in the middle and three suggestions (sales last month, top customers at risk, the December forecast). After the first question the box moves to the bottom.
+- **Start screen:** a greeting, a large chat box in the middle and four suggestions (**Brief me**, sales last month, top customers at risk, the December forecast). After the first question the box moves to the bottom.
 - **Answers written as they come:** while the model works, a line with three moving dots, a playful shop word (*Tallying*, *Browsing the aisles*...) and a clock shows it is busy, the way Claude does, and each tool call appears as a small line above it (for example `top_performers(category='customer', n=5)`). The answer then appears word by word. **Stop** ends the answer and keeps what was written; the conversation can go on.
-- **Sources under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range), a table and the raw JSON, so the manager can check every figure. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
+- **Sources under every answer:** each tool call with its arguments, in tabs: a chart (sales trend, top products/countries/customers, segments, forecast with its likely range, a customer's monthly spend, products bought together, unusual days), a table and the raw JSON, so the manager can check every figure. Each table has **CSV** and **Excel** download buttons. An error the model had to fix (such as "Did you mean: Germany?") is shown too.
 - **Actions under every answer:** copy, thumbs up or down, and the time the answer took. The last answer also has **Retry** (ask again) and **Edit** (change the question and ask again).
 - **Suggested next questions:** three follow-ups built from the last answer's tool results (for example, after a ranking of countries, how the second country did compared with the year before).
-- **Conversations with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first, with a search box (searches titles, questions and answers). **New chat** (Ctrl+Shift+O) starts a new one. The **...** menu of a conversation renames it, downloads it as Markdown, **sends it to an analyst** (a Markdown file with a note and the tool call behind every answer, for when a question needs a person) or deletes it.
+- **Conversations with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first, with a search box (searches titles, questions and answers). **New chat** (Ctrl+Shift+O) starts a new one. The **...** menu of a conversation renames it, downloads it as Markdown or as an **Excel workbook** (one sheet per table behind its answers), **sends it to an analyst** (a Markdown file with a note and the tool call behind every answer, for when a question needs a person) or deletes it.
 - **Model status:** a chip at the bottom of the sidebar shows whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`). On the **Settings** page, **Test the connection** runs the same checks as `python -m src.agent.llm`.
 - **Server off:** if the Kaggle notebook is not running, the app says what to do, and the conversation keeps a short note instead of an answer.
 
@@ -142,14 +146,19 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 - **Revenue:** the last 12 full months against the 12 months before, with the month's revenue, orders (change on the month before) and the customers likely to leave under the chart.
 - **Forecast:** the last three actual months next to the forecast months (ML model), and **Customer segments:** a donut of revenue by segment; the arrows step through the segments, each with its share and suggested action.
 - **Top customers** (with their segment and chance of leaving, from the ML models), **top products** and **top countries** (with a switch to leave out the UK). The period buttons (1M, 3M, 12M, YTD, 2010, All) set the rankings' period.
+- **Unusual days:** daily revenue for the last 3 months against what is usual for that weekday, with the days the anomaly model flags.
+- **Bought together:** the product pairs most often in the same order (market basket analysis), or, after picking a product, what customers buy with it.
 - **Customers most at risk of leaving:** ranked by value at risk, with the main reason from SHAP.
-- Every card has an **Ask** button that opens a new conversation with a question about it.
+- Every card has an **Ask** button that opens a new conversation with a question about it, and the download button in the header saves every panel as an Excel workbook.
+- A customer's name opens their profile on the Customers page.
+
+*Customers*: pick any customer (by ID, country or segment) to see their segment, spend, orders and average order over the last 12 months, their monthly spend, their favourite products, their chance of leaving with the main reasons (SHAP) and the suggested action for their segment. **Export profile** saves it as an Excel workbook, and the **Ask** buttons continue in a conversation.
 
 *Settings*: the model server and its status, the data and models in use, the look, and the thumbs up and down given so far.
 
 *Every page*:
 
-- **Header:** the page title, **New chat**, the **alerts** bell (last month's revenue, how many customers may stop buying, the most valuable customer at risk and this month's forecast, each with an **Ask** button), a quick question box and a menu.
+- **Header:** the page title, **Brief me** (a short brief on the business in a new conversation), **New chat**, the **alerts** bell (last month's revenue, the unusual days of the last 30 days, how many customers may stop buying, the most valuable customer at risk and this month's forecast, each with an **Ask** button), a quick question box and a menu.
 - **Look:** a light theme (white sidebar, soft grey cards) and a dark theme, Inter font and one indigo accent shared with the charts, in `.streamlit/config.toml` and `src/ui/theme.py`; the menu at the top right (**Settings**) switches between them, or the app follows the computer's setting.
 - **Feedback for the report:** thumbs up and down, with the question and answer, are kept in `data/memory.sqlite` (table `answer_ratings`), next to the conversation names and answer times (`src/ui/history.py`).
 - **Privacy:** the app listens on `localhost` only (`.streamlit/config.toml`), and it shows only the start of the ngrok address, so screenshots for the report do not reveal it.
@@ -216,6 +225,15 @@ The model is kept as it is and the tie is reported honestly. So the chatbot neve
 
 _TODO: shared download link for the trained models (also goes in `report/report.md`, `model_link`)._
 
+### Two more methods, run inside the app
+
+These need no training step: they run on the cleaned data when the app starts or when a question asks for them, and are cached.
+
+| Task | Method | Result on the real data |
+|---|---|---|
+| Products bought together (`src/models/baskets.py`) | Market basket analysis: each order is a basket (a sparse 0/1 matrix of orders x products); **Apriori** finds the product sets in at least 1% of the orders (and 10 orders), level by level (pairs from one matrix product, then triples by join and prune); **association rules** are scored by support, confidence and lift | Last 12 months, 18,837 orders: the strongest pairs are colour variants of the same product (Jumbo bag pink polkadot + red retrospot, 803 orders, lift 6.3); 21.5% of orders with the white hanging heart T-light holder also have the red one (lift 5.7) |
+| Unusual trading days (`src/models/anomaly.py`) | **Isolation Forest** (300 trees, 3% contamination) on each day's revenue, orders and average order value, each divided by the median of the same weekday over the 8 weeks before (so a busy Monday is compared with other Mondays), plus the largest order's share of the day | Flags 14 Nov 2011 (revenue 2.4x the usual Monday), 7 Nov and 20 Sep 2011 in the last 3 months; each flag is explained in words (which measure was how far from usual, and the largest order) |
+
 ## 9. Function calling (tools)
 
 Code: `src/tools/`. Each tool is a plain Python function, wrapped as a LangChain `StructuredTool` with a typed (pydantic) argument schema in `src/tools/registry.py`. The LLM sees each tool's name, description and JSON schema, and decides when to call it.
@@ -228,6 +246,10 @@ Code: `src/tools/`. Each tool is a plain Python function, wrapped as a LangChain
 | `customer_segments` | ML (KMeans) | Overview of the segments with suggested actions, the segment of given customers, or one segment's top customers | `customer_ids`, `segment` |
 | `churn_risk` | ML (XGBoost + SHAP) | Churn probability and the main reasons for given customers, or the customers most worth saving | `customer_ids`, `segment`, `top_n`, `rank_by` |
 | `revenue_forecast` | ML (Poisson regression) | Revenue for this month and the next 1 or 2 months, with a likely range, vs last year | `months` |
+| `customer_profile` | Data analysis + ML | One customer: country, segment and suggested action, first and last order, spend (all time and last 12 months, vs the year before), monthly spend, favourite products, churn risk with reasons | `customer_id` |
+| `bought_together` | ML (Apriori, association rules) | What customers buy with a product, or the pairs and triples most often bought together, with confidence and lift | `product`, `period`, `top_n` |
+| `unusual_activity` | ML (Isolation Forest) | The trading days that looked unusual, each with what stood out and its largest order | `period`, `top_n` |
+| `business_brief` | All of the above | One call for "brief me": last month vs the month before and last year, this month so far, the forecast, top products and countries, customers at risk, unusual days | none |
 
 How the tools are designed for a small (7B) model:
 
@@ -236,6 +258,7 @@ How the tools are designed for a small (7B) model:
 - **Errors the model can fix:** an unknown country, segment or period comes back as `{"error": "..."}` with a hint such as "Did you mean: Germany?". Customer IDs that do not exist (usually made up by the model) and arguments a tool does not have are errors too, never silently ignored. The chat does not crash.
 - **Linked results instead of fragile chains:** customer lists from `top_performers` carry each customer's segment and churn risk from the ML models, so "Who were our top 3 customers, and are any of them likely to leave?" needs one call. The live evaluation showed why: the 7B model often asked for `top_performers` and `churn_risk` in the same step, before it had the IDs, and `churn_risk` got made-up ones. Chaining still works when the model needs more, for example `churn_risk(customer_ids=[...])` for the reasons behind a risk.
 - **Business-friendly ML output:** churn lists rank predicted churners by value at risk (probability x last-12-month spend), and every customer comes with the 2 features that raise their risk most (SHAP), in plain words.
+- **Products by name:** `bought_together` takes a stock code or words from the product name ("white hanging heart"); a near miss comes back with "Did you mean ...?".
 - Data and models load once (`src/tools/store.py`); the first call takes a few seconds.
 
 ### The agent (`src/agent/`)
@@ -244,12 +267,12 @@ How the tools are designed for a small (7B) model:
 START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool calls--> END
 ```
 
-- **LLM:** `ChatOllama` (qwen2.5:7b, temperature 0, 16k context) bound to the 6 tools. It decides by itself whether to answer or to call tools, and can call several tools in a row (chaining).
+- **LLM:** `ChatOllama` (qwen2.5:7b, temperature 0, 16k context) bound to the 10 tools. It decides by itself whether to answer or to call tools, and can call several tools in a row (chaining).
 - **System prompt** (`prompts.py`): the data ends on 9 Dec 2011, so that day is "today"; every number must come from a tool; forecasts are given with their likely range; answers are short and written for a manager.
 - **Memory:** LangGraph's `SqliteSaver` stores each conversation (thread) in `data/memory.sqlite`, so follow-up questions work and a conversation survives a restart. Before each LLM call, the history is trimmed to the latest turns that fit the context window; the current question and its tool results are always kept.
 - **Safety nets:** a failing tool returns an error message to the LLM instead of crashing; a question that needs more than about 5 rounds of tool calls stops with a polite message.
 - **Try it in the terminal:** `python -m src.agent` (tool calls are printed before each answer).
-- **Evaluation:** `python -m src.agent.evaluate` asks 17 fixed manager questions (13 conversations, including follow-ups, a typo, greetings and memory) to the live model. Results go to `report/agent_eval.md`; with `--stream` the answers are streamed as in the app and the results go to `report/agent_eval_stream.md`.
+- **Evaluation:** `python -m src.agent.evaluate` asks 24 fixed manager questions (19 conversations, including follow-ups, a typo, greetings and memory) to the live model; the 7 questions marked † test the four newer tools (brief, customer profile, bought together, unusual days). Results go to `report/agent_eval.md`; with `--stream` the answers are streamed as in the app and the results go to `report/agent_eval_stream.md`.
 
 ### Agent evaluation (live, qwen2.5:7b on the Kaggle T4)
 
@@ -297,22 +320,24 @@ Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." 
 
 ## 10. Tests and demo
 
-**Automated tests:** `pytest` runs 157 tests in about 30 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
+**Automated tests:** `pytest` runs 195 tests in about 40 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
 
 | File | Tests | What it checks |
 |---|---:|---|
 | `test_environment.py` | 21 | the pinned libraries are installed and every module imports |
 | `test_pipeline.py` | 18 | cleaning (cancellations and the purchases they reverse), RFM and churn features, monthly sales, on hand-made rows with answers worked out by hand |
-| `test_models.py` | 12 | segmentation, churn and forecast models find an obvious pattern in small synthetic data (SHAP names the real driver); save and load |
+| `test_models.py` | 15 | segmentation, churn and forecast models find an obvious pattern in small synthetic data (SHAP names the real driver); save and load; Apriori counts and rule measures on baskets worked out by hand; Isolation Forest flags a planted spike |
 | `test_periods.py` | 28 | "last month", "2011-Q3", "Nov 2011", ranges and bad input, with 9 Dec 2011 as "today" |
-| `test_tools.py` | 23 | the 6 tools on a synthetic shop: figures, comparisons, rankings, errors the model can read and fix |
-| `test_tools_real_data.py` | 9 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
+| `test_tools.py` | 39 | the 10 tools on a synthetic shop: figures, comparisons, rankings, errors the model can read and fix; a planted "bought together" pattern; every new tool's result as a table, chart, follow-ups and Excel file |
+| `test_tools_real_data.py` | 11 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
 | `test_agent.py` | 17 | the LangGraph agent: tool calls (several in one reply), tool errors sent back to the model, the step limit, history trimming, memory that survives a restart, word-by-word streaming, Stop keeping what was written, Retry |
 | `test_llm.py` | 6 | the API token sent as a Bearer header, error messages that say what to do, the masked ngrok address |
 | `test_evaluate.py` | 4 | the evaluation's "grounded" check (every number in an answer comes from a tool result) |
 | `test_ui_results.py` | 7 | the charts and tables shown under an answer |
+| `test_ui_theme.py` | 8 | the look: change arrows, HTML escaping, initials, risk bars, money axes and the Insights charts |
+| `test_ui_export.py` | 4 | CSV with the £ sign for Excel, valid sheet names, a workbook per conversation |
 | `test_ui_app_helpers.py` | 5 | conversation names, search, ratings and answer times, the Markdown download, the follow-up questions, the thinking line's words and clock |
-| `test_app.py` | 7 | the real app pages with Streamlit's AppTest: start screen, a streamed answer with its sources, suggestions, ratings and Retry, conversation list and search, server down, the dashboard |
+| `test_app.py` | 12 | the real app pages with Streamlit's AppTest: start screen, a streamed answer with its sources, suggestions, ratings and Retry, conversation list and search, server down, alerts, the quick question box, Brief me, the Insights, Customers and Settings pages |
 
 ```powershell
 .\.venv\Scripts\python -m pytest

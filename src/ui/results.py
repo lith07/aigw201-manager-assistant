@@ -31,12 +31,17 @@ TOOL_TITLES = {  # how the app names each tool for the manager
     "customer_segments": "Customer segments (ML model)",
     "churn_risk": "Churn risk (ML model)",
     "revenue_forecast": "Revenue forecast (ML model)",
+    "customer_profile": "Customer profile (ML models)",
+    "bought_together": "Bought together (basket analysis)",
+    "unusual_activity": "Unusual days (anomaly detection)",
+    "business_brief": "Business brief",
 }
 LIST_KEYS = {  # tool -> the list in its result that becomes the table
     "sales_trend": "points",
     "top_performers": "items",
     "revenue_forecast": "forecasts",
     "churn_risk": "customers",
+    "customer_profile": "top_products",
 }
 
 
@@ -89,11 +94,78 @@ def _heading(column: str) -> str:
     return words[:1].upper() + words[1:] + unit
 
 
+def _gbp(value: Any) -> str:
+    return f"£{value:,.0f}" if isinstance(value, int | float) else "n/a"
+
+
+def _change(value: Any) -> str:
+    return f"{value:+.1f}%" if isinstance(value, int | float) else "n/a"
+
+
+def brief_rows(result: dict) -> pd.DataFrame:
+    """The brief's figures as (Topic, Figure) rows, in the order a manager reads them."""
+    last, now = result.get("last_month", {}), result.get("this_month_so_far", {})
+    forecast, risk = result.get("forecast_this_month", {}), result.get("customers_at_risk", {})
+    month = _period_name(last)
+    before = last.get("vs_month_before", {}).get("revenue_change_pct")
+    year_before = last.get("vs_same_month_last_year", {}).get("revenue_change_pct")
+    likely = _cell(forecast.get("likely_range_gbp", [0, 0]))
+    rows = [
+        (f"Revenue, {month}", _gbp(last.get("revenue_gbp"))),
+        ("Change on the month before", _change(before)),
+        ("Change on a year before", _change(year_before)),
+        (f"Orders, {month}", f"{last.get('orders', 0):,}"),
+        (f"{_period_name(now)} so far", _gbp(now.get("revenue_gbp"))),
+        (
+            f"Forecast, {forecast.get('month', '')}",
+            f"{_gbp(forecast.get('forecast_total_gbp'))} (likely {likely})",
+        ),
+        (
+            "Customers predicted to leave",
+            f"{risk.get('predicted_to_churn', 0):,} "
+            f"({risk.get('share_of_active_customers_pct', 0)}% of active customers)",
+        ),
+    ]
+    for item in result.get("top_products_last_month", [])[:1]:
+        rows.append(("Best product last month", f"{item['product']} ({_gbp(item['revenue_gbp'])})"))
+    for day in result.get("unusual_days_last_30_days", []):
+        rows.append((f"Unusual day {day['date']}", "; ".join(day.get("what_stands_out", []))))
+    return pd.DataFrame(rows, columns=["Topic", "Figure"])
+
+
+def _days_table(result: dict) -> pd.DataFrame | None:
+    rows = []
+    for day in result.get("days", []):
+        largest = day.get("largest_order") or {}
+        rows.append(
+            {
+                "date": f"{day['date']} ({day['weekday'][:3]})",
+                "revenue_gbp": day["revenue_gbp"],
+                "usual_revenue_gbp": day["usual_revenue_gbp"],
+                "revenue_vs_usual_pct": day["revenue_vs_usual_pct"],
+                "orders": day["orders"],
+                "what_stands_out": day["what_stands_out"],
+                "largest_order_gbp": largest.get("revenue_gbp"),
+                "largest_order_customer": largest.get("customer_id") or "guest",
+            }
+        )
+    return pd.DataFrame(rows) if rows else None
+
+
 def result_table(name: str, result: Any) -> pd.DataFrame | None:
     if not isinstance(result, dict) or error_of(result):
         return None
     if name == "sales_summary":
         return _summary_table(result)
+    if name == "business_brief":
+        return brief_rows(result)
+    if name == "unusual_activity":
+        table = _days_table(result)
+        return None if table is None else table.map(_cell).rename(columns=_heading)
+    if name == "bought_together":
+        key = "also_bought" if "also_bought" in result else "top_pairs"
+        rows = result.get(key)
+        return pd.DataFrame(rows).map(_cell).rename(columns=_heading) if rows else None
     if name == "customer_segments":
         lists = [k for k in result if k in ("segments", "customers") or k.startswith("top_")]
         key = lists[0] if lists else ""
@@ -231,6 +303,74 @@ def _segments_chart(result: dict) -> alt.Chart:
     )
 
 
+def _monthly_spend_chart(result: dict) -> alt.Chart:
+    rows = pd.DataFrame(result["monthly_spend"])
+    return (
+        alt.Chart(rows)
+        .mark_bar(color=BLUE, cornerRadiusEnd=6, width={"band": 0.55})
+        .encode(
+            x=alt.X(
+                "month:N",
+                sort=list(rows["month"]),
+                title=None,
+                axis=theme.axis(labelAngle=-45, grid=False),
+            ),
+            y=alt.Y("spend_gbp:Q", axis=_money_axis("Spend (£)")),
+            tooltip=[
+                alt.Tooltip("month:N", title="Month"),
+                alt.Tooltip("spend_gbp:Q", title="Spend (£)", format=",.0f"),
+            ],
+        )
+        .properties(height=CHART_HEIGHT)
+    )
+
+
+def _also_bought_chart(result: dict) -> alt.Chart:
+    rows = pd.DataFrame(result["also_bought"])
+    rows["name"] = rows["product"].str.slice(0, 32)
+    return (
+        alt.Chart(rows)
+        .mark_bar(color=BLUE, cornerRadiusEnd=6, height={"band": 0.62})
+        .encode(
+            x=alt.X("in_pct_of_its_orders:Q", axis=theme.axis("In % of its orders")),
+            y=alt.Y("name:N", sort="-x", title=None, axis=theme.axis(labelLimit=220, grid=False)),
+            tooltip=[
+                alt.Tooltip("product:N", title="Product"),
+                alt.Tooltip("in_pct_of_its_orders:Q", title="In % of its orders"),
+                alt.Tooltip("lift:Q", title="Lift"),
+                alt.Tooltip("orders_together:Q", title="Orders together", format=","),
+            ],
+        )
+        .properties(height=min(CHART_HEIGHT + 60, 40 + 34 * len(rows)))
+    )
+
+
+def _unusual_chart(result: dict) -> alt.LayerChart:
+    """Each flagged day's revenue as a bar, with the usual revenue for that weekday as a tick."""
+    rows = pd.DataFrame(result["days"]).sort_values("date")
+    base = alt.Chart(rows).encode(
+        x=alt.X(
+            "date:N",
+            sort=list(rows["date"]),
+            title=None,
+            axis=theme.axis(labelAngle=0, grid=False),
+        )
+    )
+    tooltip = [
+        alt.Tooltip("date:N", title="Day"),
+        alt.Tooltip("revenue_gbp:Q", title="Revenue (£)", format=",.0f"),
+        alt.Tooltip("usual_revenue_gbp:Q", title="Usual (£)", format=",.0f"),
+        alt.Tooltip("revenue_vs_usual_pct:Q", title="Vs usual (%)"),
+    ]
+    bars = base.mark_bar(color=theme.CORAL, cornerRadiusEnd=8, width={"band": 0.45}).encode(
+        y=alt.Y("revenue_gbp:Q", axis=_money_axis("Revenue (£)")), tooltip=tooltip
+    )
+    usual = base.mark_tick(color=GREY, thickness=3, size=46).encode(
+        y="usual_revenue_gbp:Q", tooltip=tooltip
+    )
+    return (bars + usual).properties(height=CHART_HEIGHT)
+
+
 def result_chart(name: str, result: Any) -> alt.Chart | None:
     if not isinstance(result, dict) or error_of(result):
         return None
@@ -242,4 +382,10 @@ def result_chart(name: str, result: Any) -> alt.Chart | None:
         return _forecast_chart(result)
     if name == "customer_segments" and result.get("segments"):
         return _segments_chart(result)
+    if name == "customer_profile" and result.get("monthly_spend"):
+        return _monthly_spend_chart(result)
+    if name == "bought_together" and result.get("also_bought"):
+        return _also_bought_chart(result)
+    if name == "unusual_activity" and result.get("days"):
+        return _unusual_chart(result)
     return None
