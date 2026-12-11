@@ -1,6 +1,6 @@
-"""Tests for the app (app.py with views/chat.py) with Streamlit's AppTest: the real page scripts,
-a scripted fake LLM that streams its answers, a tiny tool, fixed start figures and a temporary
-memory database (no Ollama server and no real data needed)."""
+"""Tests for the app (app.py with its pages) with Streamlit's AppTest: the real page scripts, a
+scripted fake LLM that streams its answers, a tiny tool, fixed start figures and alerts, and a
+temporary memory database (no Ollama server and no real data needed)."""
 
 import json
 import re
@@ -74,6 +74,14 @@ def start_app(monkeypatch, tmp_path, *replies, model=None, online=True) -> AppTe
     monkeypatch.setattr(tools, "get_store", lambda: SimpleNamespace(churn_scores=None))
     cards = [overview.Card("Revenue, Nov 2011", "£1.44M", "+34.1%", "vs Oct 2011")]
     monkeypatch.setattr(overview, "headline", lambda store: ("Nov 2011", cards))
+    alert = overview.Alert(
+        "query_stats",
+        "#5c74f0",
+        "Dec 2011 forecast: £953K",
+        "Likely ...",
+        "How much revenue will we make this month and next month?",
+    )
+    monkeypatch.setattr(overview, "alerts", lambda store: [alert])
     status = (True, "qwen2.5:7b is on the server") if online else (False, "Cannot reach it.")
     monkeypatch.setattr(llm, "server_status", lambda settings=None: status)
     model = model or ScriptedLLM(messages=iter(replies))
@@ -109,7 +117,8 @@ def answers(app: AppTest) -> list[str]:
 
 def test_empty_conversation_opens_on_a_greeting_and_three_suggestions(monkeypatch, tmp_path):
     app = start_app(monkeypatch, tmp_path)
-    assert app.markdown[0].value.endswith(("morning", "afternoon", "evening"))
+    assert app.title[0].value == "Assistant"
+    assert any(m.value.endswith(("morning", "afternoon", "evening")) for m in app.markdown)
     assert [c.key for c in app.chat_input] == ["first"]  # the big box in the middle
     [suggestions] = app.get("button_group")
     assert len(suggestions.options) == 3
@@ -189,10 +198,36 @@ def test_server_down_shows_what_to_do(monkeypatch, tmp_path):
     assert answers(app) == [graph.NO_ANSWER]
 
 
+def test_alerts_ask_their_question_in_a_new_conversation(monkeypatch, tmp_path):
+    app = start_app(monkeypatch, tmp_path, AIMessage("About £953K."))
+    assert "Dec 2011 forecast: £953K" in [m.value.strip("*") for m in app.markdown]
+    app.button(key="alert-0").click().run()
+    assert app.chat_message[0].markdown[0].value.startswith("How much revenue will we make")
+    assert answers(app) == ["About £953K."]
+
+
+def test_quick_question_box_opens_a_new_conversation(monkeypatch, tmp_path):
+    app = start_app(monkeypatch, tmp_path, AIMessage("First."), AIMessage("Second."))
+    ask(app, "First question")
+    first = app.session_state["thread"]
+    app.text_input(key="quick-question").input("Top products in 2011?").run()
+    assert app.session_state["thread"] != first
+    assert app.chat_message[0].markdown[0].value == "Top products in 2011?"
+
+
+def test_settings_page_shows_the_model_and_the_ratings(monkeypatch, tmp_path):
+    app = start_app(monkeypatch, tmp_path, online=False)
+    app.switch_page("views/settings.py").run()
+    assert not app.exception
+    assert app.title[0].value == "Settings"
+    assert [m.label for m in app.metric] == ["Thumbs up", "Thumbs down"]
+    assert any(b.label == "Test the connection" for b in app.button)
+
+
 def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):
     import src.ui.dashboard as dashboard
 
-    app = start_app(monkeypatch, tmp_path, online=False)
+    app = start_app(monkeypatch, tmp_path, AIMessage("Paper chains sold best."), online=False)
     result = {
         "period": "Last 12 months",
         "items": [{"rank": 1, "product": "A", "revenue_gbp": 1.0}],
@@ -204,7 +239,8 @@ def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):
                                                      "revenue_gbp": 1.0}]},
         "customers": {"items": [{"rank": 1, "customer_id": 1, "revenue_gbp": 1.0}]},
         "segments": {"segments": [{"segment": "Champions", "customers": 1,
-                                   "share_of_revenue_pct": 60.0}]},
+                                   "share_of_customers_pct": 20.0, "share_of_revenue_pct": 60.0,
+                                   "suggested_action": "Reward and keep them."}]},
         "at_risk": {"customers": [{"customer_id": 1, "churn_probability": 0.9}]},
         "forecast": {"forecasts": [{"month": "Dec 2011", "forecast_total_gbp": 1.0,
                                     "likely_range_gbp": [0.9, 1.1]}]},
@@ -212,8 +248,16 @@ def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):
     monkeypatch.setattr(dashboard, "panels", lambda store, period: panels)
     app.switch_page("views/dashboard.py").run()
     assert not app.exception
-    assert [m.label for m in app.metric] == ["Revenue, Nov 2011"]
+    assert app.title[0].value == "Insights"
     assert app.button(key="ask-products").label == "Ask"
+    assert app.get("segmented_control")[0].value == "12M"  # the period for the rankings
+    # An "Ask" button opens a new conversation with the card's question on the Assistant page.
+    app.button(key="ask-products").click().run()
+    assert app.title[0].value == "Assistant"
+    assert (
+        app.chat_message[0].markdown[0].value == "Which products sold best in the last 12 months?"
+    )
+    assert answers(app) == ["Paper chains sold best."]
 
 
 @pytest.fixture(autouse=True)

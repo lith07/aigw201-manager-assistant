@@ -11,8 +11,10 @@ from typing import Any
 import altair as alt
 import pandas as pd
 
-BLUE = "#257de0"  # series colour 1 of the report's palette (src/viz.py)
-GREY = "#7a7a7a"  # secondary ink, readable on the light and the dark theme
+from src.ui import theme
+
+BLUE = theme.INDIGO  # the app's accent colour (src/ui/theme.py)
+GREY = theme.GREY  # secondary ink, readable on the light and the dark theme
 CHART_HEIGHT = 240
 
 SUMMARY_ROWS = {
@@ -118,7 +120,7 @@ def number_columns(table: pd.DataFrame) -> list[str]:
 
 
 def _money_axis(title: str) -> alt.Axis:
-    return alt.Axis(title=title, format=",.0f")
+    return theme.axis(title, money=True)
 
 
 def has_partial_point(result: Any) -> bool:
@@ -131,7 +133,12 @@ def _trend_chart(result: dict) -> alt.LayerChart:
     partial = points.get("partial", pd.Series(False, index=points.index)).eq(True)
     points["note"] = partial.map({True: "partial: not the whole period", False: ""})
     base = alt.Chart(points).encode(
-        x=alt.X("period:N", sort=list(points["period"]), title=None, axis=alt.Axis(labelAngle=-45)),
+        x=alt.X(
+            "period:N",
+            sort=list(points["period"]),
+            title=None,
+            axis=theme.axis(labelAngle=-45, grid=False),
+        ),
         y=alt.Y("revenue_gbp:Q", axis=_money_axis("Revenue (£)")),
         tooltip=[
             alt.Tooltip("period:N", title="Period"),
@@ -140,7 +147,7 @@ def _trend_chart(result: dict) -> alt.LayerChart:
             alt.Tooltip("note:N", title="Note"),
         ],
     )
-    line = base.mark_line(color=BLUE, strokeWidth=2)
+    line = base.mark_line(color=BLUE, strokeWidth=2.5, interpolate="monotone")
     dots = base.mark_point(color=BLUE, size=64, strokeWidth=2, filled=False).encode(
         fill=alt.condition("datum.note == ''", alt.value(BLUE), alt.value("transparent"))
     )
@@ -159,10 +166,10 @@ def _top_chart(result: dict) -> alt.Chart:
     value, title = ("units_sold", "Units sold") if units else ("revenue_gbp", "Revenue (£)")
     return (
         alt.Chart(items)
-        .mark_bar(color=BLUE, cornerRadiusEnd=4, height={"band": 0.75})
+        .mark_bar(color=BLUE, cornerRadiusEnd=6, height={"band": 0.62})
         .encode(
             x=alt.X(f"{value}:Q", axis=_money_axis(title)),
-            y=alt.Y("name:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            y=alt.Y("name:N", sort="-x", title=None, axis=theme.axis(labelLimit=220, grid=False)),
             tooltip=[
                 alt.Tooltip("name:N", title="Name"),
                 alt.Tooltip(f"{value}:Q", title=title, format=",.0f"),
@@ -178,7 +185,12 @@ def _forecast_chart(result: dict) -> alt.Chart:
     rows["low"] = rows["likely_range_gbp"].str[0]
     rows["high"] = rows["likely_range_gbp"].str[1]
     base = alt.Chart(rows).encode(
-        x=alt.X("month:N", sort=list(rows["month"]), title=None, axis=alt.Axis(labelAngle=0))
+        x=alt.X(
+            "month:N",
+            sort=list(rows["month"]),
+            title=None,
+            axis=theme.axis(labelAngle=0, grid=False),
+        )
     )
     tooltip = [
         alt.Tooltip("month:N", title="Month"),
@@ -187,7 +199,7 @@ def _forecast_chart(result: dict) -> alt.Chart:
         alt.Tooltip("high:Q", title="Likely to (£)", format=",.0f"),
         alt.Tooltip("same_month_last_year_gbp:Q", title="Same month last year (£)", format=",.0f"),
     ]
-    bars = base.mark_bar(color=BLUE, cornerRadiusEnd=4, width={"band": 0.4}).encode(
+    bars = base.mark_bar(color=BLUE, cornerRadiusEnd=8, width={"band": 0.45}).encode(
         y=alt.Y("forecast_total_gbp:Q", axis=_money_axis("Forecast revenue (£)")),
         tooltip=tooltip,
     )
@@ -202,10 +214,12 @@ def _segments_chart(result: dict) -> alt.Chart:
     rows = pd.DataFrame(result["segments"])
     return (
         alt.Chart(rows)
-        .mark_bar(color=BLUE, cornerRadiusEnd=4, height={"band": 0.75})
+        .mark_bar(color=BLUE, cornerRadiusEnd=6, height={"band": 0.62})
         .encode(
-            x=alt.X("share_of_revenue_pct:Q", title="Share of revenue (%)"),
-            y=alt.Y("segment:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            x=alt.X("share_of_revenue_pct:Q", axis=theme.axis("Share of revenue (%)")),
+            y=alt.Y(
+                "segment:N", sort="-x", title=None, axis=theme.axis(labelLimit=220, grid=False)
+            ),
             tooltip=[
                 alt.Tooltip("segment:N", title="Segment"),
                 alt.Tooltip("customers:Q", title="Customers", format=","),

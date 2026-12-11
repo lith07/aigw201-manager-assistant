@@ -1,5 +1,5 @@
-"""The headline cards on the app's start screen, read straight from the data tools and the ML
-models (no LLM involved).
+"""The headline figures and the alerts, read straight from the data tools and the ML models (no
+LLM involved).
 
 They show the manager where the business stands before the first question, and they work even
 when the language model server is off. Plain functions without Streamlit, so they are tested
@@ -10,10 +10,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.tools.customers import RISK_BANDS
+from src.tools.customers import RISK_BANDS, churn_risk
 from src.tools.forecasting import revenue_forecast
 from src.tools.sales import sales_summary, sales_trend
 from src.tools.store import DataStore
+from src.ui import theme
 
 HIGH_RISK = RISK_BANDS[0][0]  # churn probability from which the churn tool says "high"
 
@@ -27,6 +28,7 @@ class Card:
     help: str = ""
     trend: list[float] = field(default_factory=list)  # a small line under the value
     neutral: bool = False  # the delta is a share, not a change: grey and without an arrow
+    change_pct: float | None = None  # the delta as a number (for the KPI strip)
 
 
 def short_gbp(value: float) -> str:
@@ -74,6 +76,7 @@ def headline(store: DataStore) -> tuple[str, list[Card]]:
             versus,
             "Total sales in the last full month. The line shows the last 12 months.",
             [p["revenue_gbp"] for p in points],
+            change_pct=before["revenue_change_pct"],
         ),
         Card(
             f"Orders, {month}",
@@ -82,6 +85,7 @@ def headline(store: DataStore) -> tuple[str, list[Card]]:
             versus,
             "Number of invoices in the last full month. The line shows the last 12 months.",
             [p["orders"] for p in points],
+            change_pct=before["orders_change_pct"],
         ),
         Card(
             f"Forecast, {forecast['month']}",
@@ -90,6 +94,7 @@ def headline(store: DataStore) -> tuple[str, list[Card]]:
             f"vs {_month_last_year(forecast['month'])}",
             f"From the ML forecast model: likely between {short_gbp(low)} and {short_gbp(high)}. "
             f"It includes {short_gbp(forecast['actual_so_far_gbp'])} already sold this month.",
+            change_pct=forecast.get("change_vs_last_year_pct"),
         ),
         Card(
             "High churn risk",
@@ -102,3 +107,74 @@ def headline(store: DataStore) -> tuple[str, list[Card]]:
         ),
     ]
     return month, cards
+
+
+@dataclass(frozen=True)
+class Alert:
+    icon: str  # a Material Symbols name, e.g. "trending_up"
+    colour: str
+    title: str
+    detail: str
+    question: str  # what the "Ask" button sends to the assistant
+
+
+def alerts(store: DataStore) -> list[Alert]:
+    """What a manager should know today: last month's revenue, the customers likely to leave
+    (the most valuable one by name) and the forecast for this month."""
+    summary = sales_summary(store, "last_month")
+    month = _month(summary["period"])
+    before = summary["vs_previous_period"]
+    last_year = summary.get("vs_same_period_last_year") or {}
+    change = before["revenue_change_pct"]
+    yearly = last_year.get("revenue_change_pct")
+    versus = f"{change:+.1f}% vs {_month(before['period'])}"
+    if yearly is not None:
+        versus += f", {yearly:+.1f}% vs a year before"
+
+    churn = churn_risk(store, top_n=1)
+    leaving = churn["summary"]
+    top = churn["customers"][0] if churn.get("customers") else None
+
+    forecast = revenue_forecast(store, months=1)["forecasts"][0]
+    low, high = forecast["likely_range_gbp"]
+    on_last_year = forecast.get("change_vs_last_year_pct")
+
+    found = [
+        Alert(
+            "trending_up" if change >= 0 else "trending_down",
+            theme.GREEN if change >= 0 else theme.CORAL,
+            f"Revenue in {month}: {short_gbp(summary['revenue_gbp'])}",
+            versus,
+            "What were total sales last month, compared with the month before?",
+        ),
+        Alert(
+            "group_remove",
+            theme.CORAL,
+            f"{leaving['predicted_to_churn']:,} customers may stop buying",
+            f"{leaving['share_predicted_to_churn_pct']:.0f}% of the "
+            f"{leaving['customers_scored']:,} active customers (ML churn model)",
+            "Which of our customers are most at risk of leaving?",
+        ),
+    ]
+    if top:
+        found.append(
+            Alert(
+                "person_alert",
+                theme.HONEY,
+                f"Customer {top['customer_id']} is at risk",
+                f"{top['churn_probability']:.0%} chance of leaving, spent "
+                f"{short_gbp(top['spend_last_12_months_gbp'])} in 12 months",
+                f"Why is customer {top['customer_id']} at risk, and what should we do?",
+            )
+        )
+    found.append(
+        Alert(
+            "query_stats",
+            theme.INDIGO,
+            f"{forecast['month']} forecast: {short_gbp(forecast['forecast_total_gbp'])}",
+            f"Likely {short_gbp(low)} to {short_gbp(high)}"
+            + ("" if on_last_year is None else f", {on_last_year:+.1f}% on last year"),
+            "How much revenue will we make this month and next month?",
+        )
+    )
+    return found

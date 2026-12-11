@@ -322,3 +322,14 @@ def test_bad_arguments_come_back_as_errors(tools):
 def test_an_argument_the_tool_does_not_have_is_an_error(tools):
     with pytest.raises(ValidationError, match="country"):  # the agent's ToolNode reports it
         tools["churn_risk"].invoke({"country": "United Kingdom"})
+
+
+def test_alerts_read_the_data_and_the_models(store):
+    from src.ui.overview import alerts
+
+    found = alerts(store)
+    titles = [a.title for a in found]
+    assert titles[0].startswith("Revenue in Nov 2011: £")
+    assert any("may stop buying" in title for title in titles)
+    assert titles[-1].startswith("Dec 2011 forecast: £")
+    assert all(a.question.endswith("?") for a in found)

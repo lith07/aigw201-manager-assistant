@@ -9,6 +9,8 @@
   questions.
 - The sidebar lists the saved conversations with a search box; the menu at the top of a
   conversation renames, downloads, sends to an analyst or deletes it.
+- The page header (src/ui/layout.py) has a new-chat button, alerts, a quick question box and the
+  user menu, the same on every page.
 """
 
 from __future__ import annotations
@@ -24,8 +26,8 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from src.agent import graph, llm
 from src.agent.graph import ToolStep, Turn
-from src.config import get_settings
-from src.ui import resources
+from src.config import PROJECT_ROOT, get_settings
+from src.ui import layout, resources
 from src.ui.chat import (
     STARTERS,
     clock,
@@ -47,7 +49,9 @@ from src.ui.results import (
     result_table,
 )
 
-AVATARS = {"user": ":material/person:", "assistant": ":material/storefront:"}
+# The user's own questions get Streamlit's default avatar, which the page CSS hides: they show
+# as bubbles on the right (src/ui/theme.py).
+AVATARS = {"user": None, "assistant": ":material/smart_toy:"}
 PLACEHOLDER = "Ask about sales, products, customers or forecasts"
 MAX_LISTED = 30  # conversations shown in the sidebar
 MENU = {
@@ -151,71 +155,60 @@ with st.sidebar:
         name = title_of(history.title(thread_id), thread_turns)
         if not search or matches(search, name, thread_turns):
             listed.append((thread_id, name))
-    st.caption("Recent" if not search else f"{len(listed)} found")
+    st.caption("Recent chats" if not search else f"{len(listed)} found")
     if not saved:
         st.caption("Your conversations will appear here.")
-    for thread_id, name in listed:
-        st.button(
-            name,
-            key=f"open-{thread_id}",
-            icon=":material/chat_bubble:",
-            on_click=open_thread,
-            args=(thread_id,),
-            type="secondary" if thread_id == thread else "tertiary",
-            width="stretch",
-        )
-
-    st.space("medium")
-    with st.expander("Language model", icon=":material/memory:"):
-        server = llm.masked_url(settings.ollama_base_url)
-        st.caption(f"**{settings.ollama_model}** on {server}")
-        if st.button("Test the connection", icon=":material/network_check:", width="stretch"):
-            with st.spinner("Asking the server..."):
-                checks = llm.run_checks(settings)
-            resources.model_status.clear()
-            for passed, message in checks:
-                (st.success if passed else st.error)(resources.masked(message))
-    with st.expander("About the data", icon=":material/info:"):
-        st.caption(
-            "Online Retail II: a UK online gift shop's sales from 1 Dec 2009 to 9 Dec 2011. "
-            '"Today" is 9 Dec 2011, the last day in the data, so "last month" means '
-            "November 2011. Segments, churn risk and forecasts come from three ML models "
-            "trained on this data; the assistant only quotes figures that a tool returned."
-        )
+    with st.container(key="conversation-list", gap="xxsmall"):
+        for thread_id, name in listed:
+            st.button(
+                name,
+                key=f"open-{thread_id}",
+                on_click=open_thread,
+                args=(thread_id,),
+                type="secondary" if thread_id == thread else "tertiary",
+                width="stretch",
+            )
+layout.sidebar_footer()
 
 
 # --- the empty conversation: greeting, chat box in the middle, three suggestions ------------
 
 
 def show_start() -> None:
-    st.space(90)
-    st.markdown(
-        f"# :blue[:material/storefront:] {greeting(datetime.now())}", text_alignment="center"
+    layout.page_header(
+        "Assistant", "Ask about sales, products, customers and forecasts.", on_chat_page=True
     )
-    st.markdown("What would you like to know about the shop?", text_alignment="center")
-    with st.container(key="composer"):
-        st.chat_input(
-            PLACEHOLDER,
-            key="first",
-            on_submit=from_widget,
-            args=("first", "start"),
-            height=104,
-        )
-    with st.container(horizontal=True, horizontal_alignment="center"):
-        st.pills(
-            "Suggestions",
-            [question for _, _, question in STARTERS],
-            format_func={q: f"{icon} {label}" for icon, label, q in STARTERS}.get,
-            key="starter",
-            on_change=from_widget,
-            args=("starter", "start"),
-            label_visibility="collapsed",
-        )
-    state = f":green[●] {settings.ollama_model} online" if online else ":red[●] model offline"
-    with st.container(horizontal=True, horizontal_alignment="center", gap="medium"):
-        detail = None if online else resources.masked(status_detail)
-        st.caption(f"Data up to 9 Dec 2011 · {state}", help=detail)
-        st.page_link("views/dashboard.py", label="Open the dashboard", icon=":material/monitoring:")
+    with st.container(key="start-body"):
+        st.space(40)
+        with st.container(horizontal=True, horizontal_alignment="center"):
+            st.image(str(PROJECT_ROOT / "assets" / "logo.svg"), width=56)
+        st.markdown(f"# {greeting(datetime.now())}", text_alignment="center")
+        st.markdown("What would you like to know about the shop?", text_alignment="center")
+        with st.container(key="composer"):
+            st.chat_input(
+                PLACEHOLDER,
+                key="first",
+                on_submit=from_widget,
+                args=("first", "start"),
+                height=104,
+            )
+        with st.container(horizontal=True, horizontal_alignment="center"):
+            st.pills(
+                "Suggestions",
+                [question for _, _, question in STARTERS],
+                format_func={q: f"{icon} {label}" for icon, label, q in STARTERS}.get,
+                key="starter",
+                on_change=from_widget,
+                args=("starter", "start"),
+                label_visibility="collapsed",
+            )
+        state = f":green[●] {settings.ollama_model} online" if online else ":red[●] model offline"
+        with st.container(horizontal=True, horizontal_alignment="center", gap="medium"):
+            detail = None if online else resources.masked(status_detail)
+            st.caption(f"Data up to 9 Dec 2011 · {state}", help=detail)
+            st.page_link(
+                "views/dashboard.py", label="Open Insights", icon=":material/space_dashboard:"
+            )
 
 
 # --- a conversation ---------------------------------------------------------------------------
@@ -274,38 +267,39 @@ def delete_dialog(thread_id: str, name: str) -> None:
 
 
 def show_conversation_header(name: str) -> None:
-    with st.container(
-        horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
-    ):
-        st.markdown(f"##### {html.escape(name)}", width="content")
-        with st.container(horizontal=True, vertical_alignment="center", width="content"):
-            if online:
-                st.badge(f"{settings.ollama_model}", icon=":material/check_circle:", color="green")
-            else:
-                st.badge(
-                    "Model offline",
-                    icon=":material/cloud_off:",
-                    color="red",
-                    help=resources.masked(status_detail),
-                )
-            if turns:
-                choice = st.menu_button(
-                    "",
-                    list(MENU),
-                    format_func=MENU.get,
-                    icon=":material/more_horiz:",
-                    type="tertiary",
-                    key="conversation-menu",
-                    help="Rename, download, send to an analyst or delete",
-                )
-                if choice == "rename":
-                    rename_dialog(thread, name)
-                elif choice == "download":
-                    download_dialog(name, to_markdown(name, turns, datetime.now()))
-                elif choice == "analyst":
-                    analyst_dialog(name)
-                elif choice == "delete":
-                    delete_dialog(thread, name)
+    """The page header with the conversation's name under the title, its model badge and its
+    menu (rename, download, send to an analyst, delete)."""
+
+    def badge_and_menu() -> None:
+        if online:
+            st.badge(f"{settings.ollama_model}", icon=":material/check_circle:", color="green")
+        else:
+            st.badge(
+                "Model offline",
+                icon=":material/cloud_off:",
+                color="red",
+                help=resources.masked(status_detail),
+            )
+        if turns:
+            choice = st.menu_button(
+                "",
+                list(MENU),
+                format_func=MENU.get,
+                icon=":material/more_horiz:",
+                type="tertiary",
+                key="conversation-menu",
+                help="Rename, download, send to an analyst or delete",
+            )
+            if choice == "rename":
+                rename_dialog(thread, name)
+            elif choice == "download":
+                download_dialog(name, to_markdown(name, turns, datetime.now()))
+            elif choice == "analyst":
+                analyst_dialog(name)
+            elif choice == "delete":
+                delete_dialog(thread, name)
+
+    layout.page_header("Assistant", name, extra=badge_and_menu, on_chat_page=True)
 
 
 def show_step(step: ToolStep) -> None:

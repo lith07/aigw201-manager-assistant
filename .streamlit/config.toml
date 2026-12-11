@@ -10,42 +10,55 @@ gatherUsageStats = false
 toolbarMode = "minimal"  # no developer menu or Deploy button; the menu keeps the theme picker
 
 # --- look and feel -------------------------------------------------------------------------
-# One blue accent (the charts use the same blue, src/ui/results.py), quiet grey surfaces and
-# the Inter typeface. Both a light and a dark theme: the menu lets the user switch, and the
-# app follows the computer's setting at first. Contrast of the accent with white button text:
-# 5.1:1 (light) and 3.7:1 (dark, bold labels).
+# A calm dashboard style: near-black ink on white (light) or white on near-black (dark), thin
+# grey lines, large round corners, and a few soft accents for charts and icons (indigo, sky
+# blue, coral, honey, green; the same values as src/ui/theme.py). Primary buttons are ink
+# black in the light theme and indigo in the dark one, so white button text stays readable.
+# Both themes are offered: the menu lets the user switch, and the app follows the computer's
+# setting at first.
 
 [theme]
-font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap, sans-serif"
 headingFont = "Inter, sans-serif"
-headingFontWeights = [700, 650, 600, 600, 600, 600]
-baseRadius = "0.75rem"
-buttonRadius = "0.6rem"
+headingFontWeights = [700, 700, 650, 600, 600, 600]
+baseRadius = "0.875rem"
+buttonRadius = "0.75rem"
 showWidgetBorder = true
-metricValueFontSize = "1.75rem"
+showSidebarBorder = true
+metricValueFontSize = "2.25rem"
 metricValueFontWeight = 650
-chartCategoricalColors = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]  # src/viz.py PALETTE
+chartCategoricalColors = ["#5c74f0", "#8ec9db", "#ec7162", "#f5b94a", "#2f9565", "#a58bf5", "#e98fb5", "#7a7a7a"]  # src/ui/theme.py ACCENTS
 
 [theme.light]
-primaryColor = "#1c6dd0"
+primaryColor = "#1d1d1d"
 backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f6fa"
-textColor = "#1b2330"
-borderColor = "#e3e8ef"
-dataframeHeaderBackgroundColor = "#f4f6fa"
+secondaryBackgroundColor = "#f4f4f2"
+textColor = "#1d1d1d"
+borderColor = "#ececec"
+linkColor = "#5c74f0"
+dataframeHeaderBackgroundColor = "#f7f7f5"
+greenColor = "#2f9565"
+redColor = "#ec7162"
+blueColor = "#5c74f0"
 
 [theme.light.sidebar]
-backgroundColor = "#f7f9fc"
-secondaryBackgroundColor = "#eef2f7"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f1f0ef"
+borderColor = "#ececec"
 
 [theme.dark]
-primaryColor = "#3b82f6"
-backgroundColor = "#0f141b"
-secondaryBackgroundColor = "#18202b"
-textColor = "#e6ebf2"
-borderColor = "#2a3441"
-dataframeHeaderBackgroundColor = "#18202b"
+primaryColor = "#5c74f0"
+backgroundColor = "#1d1d1d"
+secondaryBackgroundColor = "#272727"
+textColor = "#f5f5f5"
+borderColor = "#323232"
+linkColor = "#8ea0f7"
+dataframeHeaderBackgroundColor = "#262626"
+greenColor = "#3fb37a"
+redColor = "#ef7f71"
+blueColor = "#8ea0f7"
 
 [theme.dark.sidebar]
-backgroundColor = "#121821"
-secondaryBackgroundColor = "#1b2430"
+backgroundColor = "#1d1d1d"
+secondaryBackgroundColor = "#2c2c2c"
+borderColor = "#323232"

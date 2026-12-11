@@ -98,11 +98,11 @@ def test_start_screen_cards_agree_with_the_tools(store):
     assert shown["High churn risk"][0] == f"{high:,}"
 
 
-def test_dashboard_panels_on_the_real_data(store):
-    from src.ui.dashboard import PERIODS, panels
+def test_insights_panels_on_the_real_data(store):
+    from src.ui.dashboard import PERIODS, TOP_N, actual_and_forecast, panels, year_over_year
 
-    data = panels(store, PERIODS["Last 12 months"][0])
-    assert len(data["products"]["items"]) == 10
+    data = panels(store, PERIODS["12M"][0])
+    assert len(data["products"]["items"]) == TOP_N
     assert data["countries"]["items"][0]["country"] == "United Kingdom"
     assert len(data["trend"]["points"]) == 25  # Dec 2009 to Dec 2011 (partial)
     assert [f["month"] for f in data["forecast"]["forecasts"]] == [
@@ -110,6 +110,19 @@ def test_dashboard_panels_on_the_real_data(store):
         "Jan 2012",
         "Feb 2012",
     ]
+    yoy = year_over_year(data["trend"])
+    assert yoy.groupby("series").size().to_dict() == {"Last 12 months": 12, "Year before": 12}
+    bars = actual_and_forecast(data["trend"], data["forecast"])
+    assert list(bars["month"]) == ["Sep 2011", "Oct 2011", "Nov 2011", "Dec 2011", "Jan 2012",
+                                   "Feb 2012"]  # fmt: skip
+
+
+def test_alerts_on_the_real_data(store):
+    from src.ui.overview import alerts
+
+    titles = [a.title for a in alerts(store)]
+    assert titles[0] == "Revenue in Nov 2011: £1.44M"
+    assert titles[-1] == "Dec 2011 forecast: £953K"
 
 
 def test_next_questions_after_every_tool_on_the_real_data(store):

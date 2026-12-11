@@ -35,6 +35,11 @@ def headline() -> tuple[str, list[overview.Card]]:
     return overview.headline(tools.get_store())
 
 
+@st.cache_data(show_spinner=False)
+def alerts() -> list[overview.Alert]:
+    return overview.alerts(tools.get_store())
+
+
 @st.cache_data(show_spinner="Reading the data...")
 def dashboard_panels(period: str) -> dict[str, dict]:
     return dashboard.panels(tools.get_store(), period)
