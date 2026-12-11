@@ -175,3 +175,12 @@ def test_next_questions_after_every_tool_on_the_real_data(store):
     trend = runs["sales_trend"][1]
     best = next_questions([("q", Turn("a", [ToolStep("sales_trend", {}, trend)]))])[0]
     assert best == "Which products sold best in November 2011?"
+
+
+def test_insights_unusual_days_match_the_tool(store):
+    from src.tools.monitoring import unusual_activity
+    from src.ui.dashboard import watch_frame
+
+    chart = watch_frame(store.unusual_days)
+    flagged = sorted(chart[chart["unusual"]]["date"].dt.strftime("%Y-%m-%d"))
+    assert flagged == sorted(d["date"] for d in unusual_activity(store, "last_90_days")["days"])

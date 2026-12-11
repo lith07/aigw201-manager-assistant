@@ -356,9 +356,10 @@ def profile_sheets(profile: dict) -> dict[str, pd.DataFrame]:
 # --- unusual days (anomaly model) and products bought together --------------------------------
 
 
-def watch_frame(days: pd.DataFrame, trading_days: int = 66) -> pd.DataFrame:
-    """The last `trading_days` trading days: revenue, the usual revenue and the anomaly flag."""
-    recent = days.tail(trading_days)
+def watch_frame(days: pd.DataFrame, calendar_days: int = 90) -> pd.DataFrame:
+    """The trading days of the last `calendar_days` days (as the unusual_activity tool's
+    "last_90_days"): revenue, the usual revenue and the anomaly flag."""
+    recent = days[days.index > days.index.max() - pd.Timedelta(days=calendar_days)]
     return pd.DataFrame(
         {
             "date": recent.index,

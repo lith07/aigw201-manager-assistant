@@ -320,7 +320,7 @@ Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." 
 
 ## 10. Tests and demo
 
-**Automated tests:** `pytest` runs 195 tests in about 40 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
+**Automated tests:** `pytest` runs 196 tests in about 40 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
 
 | File | Tests | What it checks |
 |---|---:|---|
@@ -329,7 +329,7 @@ Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." 
 | `test_models.py` | 15 | segmentation, churn and forecast models find an obvious pattern in small synthetic data (SHAP names the real driver); save and load; Apriori counts and rule measures on baskets worked out by hand; Isolation Forest flags a planted spike |
 | `test_periods.py` | 28 | "last month", "2011-Q3", "Nov 2011", ranges and bad input, with 9 Dec 2011 as "today" |
 | `test_tools.py` | 39 | the 10 tools on a synthetic shop: figures, comparisons, rankings, errors the model can read and fix; a planted "bought together" pattern; every new tool's result as a table, chart, follow-ups and Excel file |
-| `test_tools_real_data.py` | 11 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
+| `test_tools_real_data.py` | 12 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
 | `test_agent.py` | 17 | the LangGraph agent: tool calls (several in one reply), tool errors sent back to the model, the step limit, history trimming, memory that survives a restart, word-by-word streaming, Stop keeping what was written, Retry |
 | `test_llm.py` | 6 | the API token sent as a Bearer header, error messages that say what to do, the masked ngrok address |
 | `test_evaluate.py` | 4 | the evaluation's "grounded" check (every number in an answer comes from a tool result) |
