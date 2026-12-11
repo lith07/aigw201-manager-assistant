@@ -121,7 +121,7 @@ def brief_rows(result: dict) -> pd.DataFrame:
             f"{_gbp(forecast.get('forecast_total_gbp'))} (likely {likely})",
         ),
         (
-            "Customers predicted to leave",
+            "Customers predicted to leave (chance 50%+)",
             f"{risk.get('predicted_to_churn', 0):,} "
             f"({risk.get('share_of_active_customers_pct', 0)}% of active customers)",
         ),
