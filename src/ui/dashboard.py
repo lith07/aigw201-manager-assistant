@@ -243,15 +243,26 @@ def segments_frame(segments: dict) -> pd.DataFrame:
     return rows
 
 
+DONUT_SIZE = 104  # pixels, the width of the card's first column
+
+
 def donut_chart(rows: pd.DataFrame, chosen: str) -> alt.Chart:
-    """Revenue share per segment; the chosen one is drawn larger, as if pulled out."""
-    rows = rows.assign(outer=[56 if s == chosen else 48 for s in rows["segment"]])
+    """Revenue share per segment; the chosen one is drawn larger, as if pulled out.
+
+    The size and the centre are fixed (autosize "none", no padding, x and y set): Streamlit
+    makes the view shorter than the chart, and Vega centres the circle in the view, so
+    without them the top of the circle is cut off.
+    """
+    biggest = DONUT_SIZE // 2 - 2
+    rows = rows.assign(outer=[biggest if s == chosen else biggest - 7 for s in rows["segment"]])
     return theme.finish(
         alt.Chart(rows)
         .mark_arc(innerRadius=11, cornerRadius=2)
         .encode(
             theta=alt.Theta("share_of_revenue_pct:Q", stack=True),
             radius=alt.Radius("outer:Q", scale=None),
+            x=alt.value(DONUT_SIZE / 2),
+            y=alt.value(DONUT_SIZE / 2),
             color=alt.Color("colour:N", scale=None, legend=None),
             order=alt.Order("share_of_revenue_pct:Q", sort="descending"),
             tooltip=[
@@ -260,8 +271,8 @@ def donut_chart(rows: pd.DataFrame, chosen: str) -> alt.Chart:
                 alt.Tooltip("share_of_revenue_pct:Q", title="Share of revenue (%)"),
             ],
         )
-        .properties(width=116),
-        116,
+        .properties(width=DONUT_SIZE, autosize=alt.AutoSizeParams(type="none"), padding=0),
+        DONUT_SIZE,
     )
 
 

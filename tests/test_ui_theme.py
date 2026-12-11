@@ -101,6 +101,10 @@ def test_segment_donut_and_rankings_are_valid_charts():
     spec = donut_chart(segments, "Hibernating").to_dict()
     outer = {row["segment"]: row["outer"] for row in spec["datasets"][spec["data"]["name"]]}
     assert outer["Hibernating"] > outer["Champions"]  # the chosen segment is pulled out
+    # The whole circle fits in the chart, and Streamlit cannot shrink it (it would cut the top).
+    assert 2 * max(outer.values()) <= spec["height"] == spec["width"]
+    assert spec["autosize"] == {"type": "none"} and spec["padding"] == 0
+    assert spec["encoding"]["x"] == spec["encoding"]["y"] == {"value": spec["height"] / 2}
     top = {"items": [{"rank": 1, "country": "France", "revenue_gbp": 5.0}]}
     ranking_chart(top).to_dict()
     assert ranking_chart({"items": []}) is None
