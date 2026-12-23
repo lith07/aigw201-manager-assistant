@@ -5,8 +5,8 @@ The 3D icons in this folder come from **3dicons** by Vijay Verma (https://3dicon
 **Creative Commons CC0 1.0** licence (https://github.com/realvjy/3Dicons/blob/develop/LICENSE):
 free to copy, change and use in personal and commercial projects, without asking.
 
-The original 400 x 400 renders were resized for the app (240 px for the start screen,
-112 px for the rest), so each file is 5 to 27 KB.
+The original 400 x 400 renders were trimmed to the icon and resized for the app (240 px for the start screen,
+112 px for the rest), so each file is 6 to 36 KB.
 
 | File | Used for |
 |---|---|
