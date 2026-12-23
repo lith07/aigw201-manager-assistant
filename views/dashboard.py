@@ -52,12 +52,26 @@ layout.page_header(
 layout.sidebar_footer()
 
 
+# The 3D icon in front of each card's title (assets/3d).
+CARD_ICONS = {
+    "trend": "money-bag",
+    "forecast": "rocket",
+    "segments": "chart",
+    "customers": "crown",
+    "products": "bag",
+    "countries": "map-pin",
+    "unusual": "flash",
+    "baskets": "gift",
+    "at_risk": "fire",
+}
+
+
 def card_header(title: str, key: str, extra: Callable[[], None] | None = None) -> None:
-    """A card's title on the left; its controls and the Ask button on the right."""
+    """A card's 3D icon and title on the left; its controls and the Ask button on the right."""
     with st.container(
         horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
     ):
-        st.subheader(title, anchor=False, width="content")
+        layout.card_title(title, CARD_ICONS[key])
         with st.container(
             horizontal=True, width="content", vertical_alignment="center", gap="small"
         ):
@@ -211,15 +225,17 @@ with left, st.container(border=True, key="card-products", height="stretch"):
     if chart is not None:
         st.altair_chart(chart, width="stretch")
 with right, st.container(border=True, key="card-countries", height="stretch"):
-    card_header(f"Top countries, {title_words}", "countries", leave_out_uk)
+    card_header(f"Top countries, {title_words}", "countries")
     countries = data["countries"]
-    if st.session_state.get("without-uk"):
+    if st.session_state.get("without-uk"):  # the switch under the chart, set on the last run
         items = [i for i in countries.get("items", []) if i.get("country") != "United Kingdom"]
         countries = {**countries, "items": items}
     chart = ranking_chart(countries, theme.SKY)
     if chart is not None:
         st.altair_chart(chart, width="stretch")
-    st.caption("The UK is the shop's home market and brings most of its revenue.")
+    with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
+        st.caption("The UK is the shop's home market and brings most of its revenue.")
+        leave_out_uk()
 
 # --- row 4: unusual days (anomaly model) | products bought together (basket analysis) ---------
 

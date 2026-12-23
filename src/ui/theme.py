@@ -12,10 +12,17 @@ Streamlit, so they are tested without a browser.
 
 from __future__ import annotations
 
+import base64
 import html
 from dataclasses import dataclass
+from functools import cache
 
 import altair as alt
+
+from src.config import PROJECT_ROOT
+
+# 3D icons from 3dicons (CC0 licence), see assets/3d/README.md.
+ICONS_3D = PROJECT_ROOT / "assets" / "3d"
 
 # --- colours ---------------------------------------------------------------------------------
 
@@ -177,6 +184,11 @@ h1, h2, h3 { letter-spacing: -0.02em; }
 [data-testid="stChatMessageAvatarCustom"] {
     background: #5c74f0; color: #fff; border-radius: 0.7rem;
 }
+/* The assistant's 3D avatar: the picture itself, without a tile behind it. */
+[data-testid="stChatMessage"] img[alt="assistant avatar"] {
+    background: transparent; border-radius: 0; object-fit: contain;
+}
+.icon3d { display: block; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.12)); }
 [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
     background: transparent; justify-content: flex-end; padding-right: 0;
 }
@@ -302,6 +314,19 @@ def finish(chart, height: int):
 
 def esc(value) -> str:
     return html.escape(str(value))
+
+
+@cache
+def _png(name: str) -> str:
+    return base64.b64encode((ICONS_3D / f"{name}.png").read_bytes()).decode()
+
+
+def icon3d(name: str, size: int = 30) -> str:
+    """One of the 3D icons in assets/3d, inline (no file server needed); decorative, so no alt."""
+    return (
+        f'<img class="icon3d" src="data:image/png;base64,{_png(name)}" '
+        f'width="{size}" height="{size}" alt="">'
+    )
 
 
 def delta(pct: float | None, better_when_up: bool = True, suffix: str = "%") -> str:

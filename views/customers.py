@@ -115,7 +115,7 @@ with left, st.container(border=True, key="card-profile", height="stretch"):
     )
 
 with right, st.container(border=True, key="card-churn", height="stretch"):
-    st.subheader("Chance of leaving", anchor=False)
+    layout.card_title("Chance of leaving", "fire")
     if probability is None:
         st.markdown(f"**Not scored.** {churn['risk'].split(': ', 1)[-1].capitalize()}.")
     else:
@@ -147,7 +147,7 @@ with st.container(border=True, key="card-favourites"):
     with st.container(
         horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"
     ):
-        st.subheader("Favourite products", anchor=False, width="content")
+        layout.card_title("Favourite products", "bag")
         st.button(
             "Ask",
             key="ask-favourites",

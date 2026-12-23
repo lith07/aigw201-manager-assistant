@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from src.agent import graph, llm
 from src.agent.graph import ToolStep, Turn
 from src.config import PROJECT_ROOT, get_settings
-from src.ui import export, layout, resources
+from src.ui import export, layout, resources, theme
 from src.ui.chat import (
     STARTERS,
     clock,
@@ -51,7 +51,7 @@ from src.ui.results import (
 
 # The user's own questions get Streamlit's default avatar, which the page CSS hides: they show
 # as bubbles on the right (src/ui/theme.py).
-AVATARS = {"user": None, "assistant": ":material/smart_toy:"}
+AVATARS = {"user": None, "assistant": str(PROJECT_ROOT / "assets" / "3d" / "chat-bubble.png")}
 PLACEHOLDER = "Ask about sales, products, customers or forecasts"
 MAX_LISTED = 30  # conversations shown in the sidebar
 MENU = {
@@ -182,7 +182,7 @@ def show_start() -> None:
     with st.container(key="start-body"):
         st.space(40)
         with st.container(horizontal=True, horizontal_alignment="center"):
-            st.image(str(PROJECT_ROOT / "assets" / "logo.svg"), width=56)
+            st.html(theme.icon3d("chat-bubble", 112), width="content")
         st.markdown(f"# {greeting(datetime.now())}", text_alignment="center")
         st.markdown("What would you like to know about the shop?", text_alignment="center")
         with st.container(key="composer"):

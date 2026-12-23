@@ -754,6 +754,7 @@ Then open http://localhost:8501. The terminal chat `python -m src.agent` and the
 - Rousseeuw, P.J. (1987) 'Silhouettes: A graphical aid to the interpretation and validation of cluster analysis', *Journal of Computational and Applied Mathematics*, 20, pp. 53–65.
 - Russell, S. and Norvig, P. (2021) *Artificial Intelligence: A Modern Approach*. 4th edn. Harlow: Pearson.
 - Streamlit (2026) *Streamlit documentation*. https://docs.streamlit.io (Accessed: 8 December 2026).
+- Verma, V. (2021) *3dicons: open-source 3D icons* [Icon set, CC0 1.0]. https://3dicons.co (Accessed: 11 December 2026). Used for the app's 3D icons.
 
 ### Use of AI tools
 

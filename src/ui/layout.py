@@ -139,6 +139,13 @@ def page_header(
         st.switch_page(CHAT_PAGE)
 
 
+def card_title(title: str, icon: str) -> None:
+    """A card's title with its 3D icon (assets/3d) in front."""
+    with st.container(horizontal=True, width="content", vertical_alignment="center", gap="small"):
+        st.html(theme.icon3d(icon), width="content")
+        st.subheader(title, anchor=False, width="content")
+
+
 def sidebar_footer() -> None:
     """The language model's status, at the bottom of the sidebar."""
     online, detail = resources.model_status()

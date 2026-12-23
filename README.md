@@ -57,6 +57,7 @@ AIGW201/
 ├── views/                 # the app's pages: chat.py (Assistant), dashboard.py (Insights),
 │                          # customers.py (Customers), settings.py
 ├── assets/logo.svg        # the app's logo (sidebar and browser tab)
+├── assets/3d/             # 3D icons from 3dicons (CC0): start screen, assistant avatar, cards
 ├── .streamlit/config.toml # theme (light + dark); app listens on localhost only
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
@@ -159,7 +160,7 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 *Every page*:
 
 - **Header:** the page title, **Brief me** (a short brief on the business in a new conversation), **New chat**, the **alerts** bell (last month's revenue, the unusual days of the last 30 days, how many customers may stop buying, the most valuable customer at risk and this month's forecast, each with an **Ask** button), a quick question box and a menu.
-- **Look:** a light theme (white sidebar, soft grey cards) and a dark theme, Inter font and one indigo accent shared with the charts, in `.streamlit/config.toml` and `src/ui/theme.py`; the menu at the top right (**Settings**) switches between them, or the app follows the computer's setting.
+- **Look:** a light theme (white sidebar, soft grey cards) and a dark theme, Inter font and one indigo accent shared with the charts, and 3D icons on the start screen, the assistant's avatar and every card title (from [3dicons](https://3dicons.co) by Vijay Verma, CC0 licence; see `assets/3d/README.md`), in `.streamlit/config.toml` and `src/ui/theme.py`; the menu at the top right (**Settings**) switches between them, or the app follows the computer's setting.
 - **Feedback for the report:** thumbs up and down, with the question and answer, are kept in `data/memory.sqlite` (table `answer_ratings`), next to the conversation names and answer times (`src/ui/history.py`).
 - **Privacy:** the app listens on `localhost` only (`.streamlit/config.toml`), and it shows only the start of the ngrok address, so screenshots for the report do not reveal it.
 
