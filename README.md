@@ -33,7 +33,7 @@ The LLM decides by itself when to call a Python tool (**function calling**), run
 ## 2. Dataset
 
 **Online Retail II** (UCI Machine Learning Repository, also mirrored on Kaggle): about 1 million transactions of a UK online gift retailer, Dec 2009 to Dec 2011.
-Columns: `Invoice, StockCode, Description, Quantity, InvoiceDate, Price, Customer ID, Country`.
+8 columns: `Invoice` (order number; "C" = cancellation), `StockCode` (product code), `Description` (product name), `Quantity` (units on the line), `InvoiceDate`, `Price` (unit price, £), `Customer ID` (empty for guest orders) and `Country`. The pipeline adds `revenue = quantity × price`. The report (section 3) describes each column, and `python -m src.pipeline.describe` prints the descriptive statistics of the cleaned data (`--figure` also draws `report/figures/00_dataset_overview.png`; 997,035 lines, 39,251 orders, 5,839 customers, 4,699 products, 43 countries).
 
 Why this dataset: it supports both business questions (sales, products, countries) and ML tasks on customers (segmentation, churn, forecasting).
 
@@ -61,7 +61,7 @@ AIGW201/
 ├── .streamlit/config.toml # theme (light + dark); app listens on localhost only
 ├── src/
 │   ├── config.py          # settings from .env (URLs, paths)
-│   ├── pipeline/          # ingestion, cleaning, features, transforms (Step 3)
+│   ├── pipeline/          # ingestion, cleaning, features, transforms, descriptive statistics (Step 3)
 │   ├── models/            # segmentation, churn, forecast + save/load (Step 4); market
 │   │                      # baskets (Apriori) and unusual days (Isolation Forest)
 │   ├── viz.py             # shared chart style for report figures
@@ -139,7 +139,7 @@ To run a notebook: on Kaggle choose **Create > New Notebook**, then **File > Imp
 - **Actions under every answer:** copy, thumbs up or down, and the time the answer took. The last answer also has **Retry** (ask again) and **Edit** (change the question and ask again).
 - **Suggested next questions:** three follow-ups built from the last answer's tool results (for example, after a ranking of countries, how the second country did compared with the year before).
 - **Conversations with memory:** every conversation is saved in `data/memory.sqlite` and listed in the sidebar, most recent first, with a search box (searches titles, questions and answers). **New chat** (Ctrl+Shift+O) starts a new one. The **...** menu of a conversation renames it, downloads it as Markdown or as an **Excel workbook** (one sheet per table behind its answers), **sends it to an analyst** (a Markdown file with a note and the tool call behind every answer, for when a question needs a person) or deletes it.
-- **Model status:** a chip at the bottom of the sidebar shows whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`). On the **Settings** page, **Test the connection** runs the same checks as `python -m src.agent.llm`.
+- **Model status:** a chip at the bottom of the sidebar shows whether the model server answers (checked at most every 30 seconds, `src/agent/llm.py: server_status`). On the **Settings** page, **Test the connection** runs the same checks as `python -m src.agent.llm`, and **System instruction** shows the system prompt exactly as the model gets it.
 - **Server off:** if the Kaggle notebook is not running, the app says what to do, and the conversation keeps a short note instead of an answer.
 
 *Insights*, which needs no language model:
@@ -269,20 +269,21 @@ START -> agent (LLM) --tool calls?--> tools (ToolNode) -> agent -> ... --no tool
 ```
 
 - **LLM:** `ChatOllama` (qwen2.5:7b, temperature 0, 16k context) bound to the 10 tools. It decides by itself whether to answer or to call tools, and can call several tools in a row (chaining).
-- **System prompt** (`prompts.py`): the data ends on 9 Dec 2011, so that day is "today"; every number must come from a tool; forecasts are given with their likely range; answers are short and written for a manager.
+- **System prompt** (`prompts.py`): the data ends on 9 Dec 2011, so that day is "today"; the assistant always answers in **English**, even when the manager writes in another language or asks for one; every number must come from a tool; forecasts are given with their likely range; answers are short and written for a manager.
 - **Memory:** LangGraph's `SqliteSaver` stores each conversation (thread) in `data/memory.sqlite`, so follow-up questions work and a conversation survives a restart. Before each LLM call, the history is trimmed to the latest turns that fit the context window; the current question and its tool results are always kept.
 - **Safety nets:** a failing tool returns an error message to the LLM instead of crashing; a question that needs more than about 5 rounds of tool calls stops with a polite message.
 - **Try it in the terminal:** `python -m src.agent` (tool calls are printed before each answer).
-- **Evaluation:** `python -m src.agent.evaluate` asks 24 fixed manager questions (19 conversations, including follow-ups, a typo, greetings and memory) to the live model; the 7 questions marked † test the four newer tools (brief, customer profile, bought together, unusual days). Results go to `report/agent_eval.md`; with `--stream` the answers are streamed as in the app and the results go to `report/agent_eval_stream.md`.
+- **Evaluation:** `python -m src.agent.evaluate` asks 26 fixed manager questions (21 conversations, including follow-ups, a typo, greetings and memory) to the live model; the 7 questions marked † test the four newer tools (brief, customer profile, bought together, unusual days), and the 2 marked ‡ test the English-only rule (a question in Vietnamese, and a request to answer in Vietnamese). Results go to `report/agent_eval.md`; with `--stream` the answers are streamed as in the app and the results go to `report/agent_eval_stream.md`.
 
 ### Agent evaluation (live, qwen2.5:7b on the Kaggle T4)
 
-Each answer gets four automatic checks:
+Each answer gets five automatic checks:
 
 - **Tools:** the right tool(s) were called, or none for a greeting or a general question.
 - **Arguments:** they mean the right thing ("last_month" and "2011-11" both count as Nov 2011; "UK" counts as United Kingdom).
 - **Fact:** the answer contains the key fact from the tool, for example "1.44" or "1,439" for £1,439,149.
 - **Grounded:** every number in the answer appears in a tool result of that conversation, allowing for rounding ("£1.44M" matches 1,439,148.89). This check catches invented figures. A correct calculation, such as a difference, would also be flagged, so every flagged answer was read by hand.
+- **English:** the answer is written in English (added with the English-only rule; runs 1 to 4 below did not have it yet).
 
 | Run | Questions | Right tools | Right arguments | Fact in answer | Every number from a tool | Median time |
 |---|---|---|---|---|---|---|
@@ -321,24 +322,25 @@ Memory across turns (conversation 9): "Hi, I'm Lan and I manage the UK market." 
 
 ## 10. Tests and demo
 
-**Automated tests:** `pytest` runs 196 tests in about 40 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
+**Automated tests:** `pytest` runs 204 tests in about 40 seconds on the laptop. None of them needs the language model: the agent and app tests use a scripted fake LLM that streams its answers and makes tool calls like ChatOllama does. The live model is tested separately by the agent evaluation (section 9).
 
 | File | Tests | What it checks |
 |---|---:|---|
 | `test_environment.py` | 21 | the pinned libraries are installed and every module imports |
 | `test_pipeline.py` | 18 | cleaning (cancellations and the purchases they reverse), RFM and churn features, monthly sales, on hand-made rows with answers worked out by hand |
+| `test_describe.py` | 5 | the report's descriptive statistics (per line, per column, per order and customer) and its dataset overview figure, on four hand-made lines |
 | `test_models.py` | 15 | segmentation, churn and forecast models find an obvious pattern in small synthetic data (SHAP names the real driver); save and load; Apriori counts and rule measures on baskets worked out by hand; Isolation Forest flags a planted spike |
 | `test_periods.py` | 28 | "last month", "2011-Q3", "Nov 2011", ranges and bad input, with 9 Dec 2011 as "today" |
 | `test_tools.py` | 39 | the 10 tools on a synthetic shop: figures, comparisons, rankings, errors the model can read and fix; a planted "bought together" pattern; every new tool's result as a table, chart, follow-ups and Excel file |
 | `test_tools_real_data.py` | 12 | the tools and the dashboard on the real data agree with the pipeline and the Kaggle training run (skipped without `data/processed` and `models/`) |
-| `test_agent.py` | 17 | the LangGraph agent: tool calls (several in one reply), tool errors sent back to the model, the step limit, history trimming, memory that survives a restart, word-by-word streaming, Stop keeping what was written, Retry |
+| `test_agent.py` | 18 | the system prompt's date and English rules; the LangGraph agent: tool calls (several in one reply), tool errors sent back to the model, the step limit, history trimming, memory that survives a restart, word-by-word streaming, Stop keeping what was written, Retry |
 | `test_llm.py` | 6 | the API token sent as a Bearer header, error messages that say what to do, the masked ngrok address |
-| `test_evaluate.py` | 4 | the evaluation's "grounded" check (every number in an answer comes from a tool result) |
+| `test_evaluate.py` | 6 | the evaluation's "grounded" check (every number in an answer comes from a tool result) and "English" check |
 | `test_ui_results.py` | 7 | the charts and tables shown under an answer |
 | `test_ui_theme.py` | 8 | the look: change arrows, HTML escaping, initials, risk bars, money axes and the Insights charts |
 | `test_ui_export.py` | 4 | CSV with the £ sign for Excel, valid sheet names, a workbook per conversation |
 | `test_ui_app_helpers.py` | 5 | conversation names, search, ratings and answer times, the Markdown download, the follow-up questions, the thinking line's words and clock |
-| `test_app.py` | 12 | the real app pages with Streamlit's AppTest: start screen, a streamed answer with its sources, suggestions, ratings and Retry, conversation list and search, server down, alerts, the quick question box, Brief me, the Insights, Customers and Settings pages |
+| `test_app.py` | 12 | the real app pages with Streamlit's AppTest: start screen, a streamed answer with its sources, suggestions, ratings and Retry, conversation list and search, server down, alerts, the quick question box, Brief me, the Insights, Customers and Settings pages (with the system instruction) |
 
 ```powershell
 .\.venv\Scripts\python -m pytest

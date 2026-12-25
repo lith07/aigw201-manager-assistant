@@ -68,7 +68,7 @@ Table: Marking scheme and the sections of this report that cover it {#tab-criter
 
 | Criterion | Points | What was done | Section |
 |---|---:|---|---|
-| 1.1 Coherent conversation | 5 | Follow-up questions, greetings, memory of the manager's name and market | 6.4, Appendix A |
+| 1.1 Coherent conversation | 5 | System instruction with an English-only rule; follow-up questions, greetings, memory of the manager's name and market | 6.4, 6.5, Appendix A |
 | 1.2 Development framework | 5 | LangGraph agent, ChatOllama, Streamlit, modular `src/` package | 2, 6 |
 | 1.3 Run LLM locally | 5 | Ollama serves qwen2.5:7b on a GPU we control; no cloud LLM API | 6.1 |
 | 1.4 Memory for agent | 5 | SqliteSaver checkpoints per conversation, history trimming | 6.3 |
@@ -130,32 +130,90 @@ Table: Main components and libraries (exact versions are pinned in requirements.
 
 ## 3. Dataset: description and analysis {#sec-dataset}
 
-### 3.1 Online Retail II
+### 3.1 Online Retail II: overview
 
 **Online Retail II** (Chen, 2012) contains every sales line of a UK-based online retailer of gifts and homeware from 1 December 2009 to 9 December 2011. Many of its customers are wholesalers. It is published by the UCI Machine Learning Repository under a CC BY 4.0 licence, and the notebooks read the Kaggle mirror "Online Retail II UCI" (a CSV copy of the same data).
 
-Table: Columns of the raw data {#tab-columns}
+**Size and shape.** The raw file has **1,067,371 rows and 8 columns**. Each row is one line of an invoice: one product in one order, with its quantity and unit price, so one order spans several rows. The data covers 25 months; the last one, December 2011, only up to the 9th. @fig-dataset shows the dataset at a glance: its size, and how complete each column is.
 
-| Column | Meaning | Example |
-|---|---|---|
-| Invoice | Invoice number; a "C" at the start marks a cancellation | 489434, C489449 |
-| StockCode | Product code | 85048 |
-| Description | Product name | 15CM CHRISTMAS GLASS BALL 20 LIGHTS |
-| Quantity | Units on the line (negative for cancellations) | 12 |
-| InvoiceDate | Date and time of the invoice | 2009-12-01 07:45 |
-| Price | Unit price in pounds sterling | 6.95 |
-| Customer ID | Customer number (missing for guest orders) | 13085 |
-| Country | Customer's country | United Kingdom |
+![Online Retail II at a glance: its size, and the filled and missing values of each of the eight raw columns. Orders, products, customers and countries are counted in the cleaned data. Drawn by `python -m src.pipeline.describe --figure`.](figures/00_dataset_overview.png){#fig-dataset width=92%}
 
-### 3.2 Why this dataset
+@tab-columns describes the eight columns: what each one represents, its type, an example, and how many values are missing in the raw data. Only two columns have missing values.
+
+Table: The eight columns of the raw data {#tab-columns}
+
+| Column | Type | What it represents | Example | Missing (raw) |
+|---|---|---|---|---:|
+| Invoice | Text, 6 digits | The invoice (order) number. A "C" at the start marks a cancellation, an "A" a bad-debt adjustment | 489434, C489449 | 0 |
+| StockCode | Text | The product code. Real products start with 5 digits; other codes are postage, fees or manual lines | 85048, POST | 0 |
+| Description | Text | The product name | 15CM CHRISTMAS GLASS BALL 20 LIGHTS | 4,382 (0.4%) |
+| Quantity | Whole number | Units of the product on the line; negative for cancellations | 12 | 0 |
+| InvoiceDate | Date and time | When the invoice was made | 2009-12-01 07:45 | 0 |
+| Price | Decimal, £ | The price of one unit, in pounds sterling | 6.95 | 0 |
+| Customer ID | Whole number, 5 digits | The customer's number; empty for guest orders | 13085 | 243,007 (22.8%) |
+| Country | Text | The country where the customer lives | United Kingdom | 0 |
+
+The pipeline renames the columns to snake_case (`invoice`, `stock_code`, `description`, `quantity`, `invoice_date`, `price`, `customer_id`, `country`) and adds one derived column, **revenue = quantity × price**, the value of the line in pounds. The columns are used as follows:
+
+- **Invoice** counts orders, and each invoice is one basket for the "bought together" analysis.
+- **StockCode** and **Description** identify the products in the rankings and the basket analysis.
+- **Quantity**, **Price** and the derived **revenue** give every sales figure.
+- **InvoiceDate** places each line in a period (day, month, quarter) for the tools, the trend, the forecast and the customers' recency.
+- **Customer ID** links lines to a customer for the RFM segments, churn and customer profiles.
+- **Country** splits sales by market.
+
+### 3.2 Descriptive statistics
+
+The statistics below describe the **cleaned data** (997,035 lines, Section 4): the lines that the tools and the models use. The raw quantities and prices also contain cancellations (negative quantities) and adjustments (prices of 0 or less), which would distort the averages; @tab-quality measures those problems. The tables are made by `python -m src.pipeline.describe` (`src/pipeline/describe.py`). Skew is the skewness: 0 for a symmetric distribution, large and positive when a few values are far above the rest.
+
+Table: Numeric columns, one value per sales line (997,035 lines) {#tab-stats-numeric}
+
+| Column | Count | Mean | Std | Min | 25% | Median | 75% | Max | Skew |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Quantity (units) | 997,035 | 10.82 | 64.06 | 1 | 1 | 4 | 12 | 19,152 | 107.0 |
+| Price (£) | 997,035 | 3.33 | 4.58 | 0.03 | 1.25 | 2.10 | 4.13 | 1,157 | 40.3 |
+| Revenue (£) | 997,035 | 19.10 | 61.76 | 0.06 | 4.13 | 10 | 17.70 | 8,925 | 30.2 |
+
+Table: Text and ID columns: filled and missing lines, distinct values and the most common value {#tab-stats-columns}
+
+| Column | Filled lines | Missing | Distinct values | Most common value | Its lines |
+|---|---:|---:|---:|---|---:|
+| Invoice | 997,035 | 0 | 39,251 | 573585 | 1,112 (0.1%) |
+| StockCode | 997,035 | 0 | 4,699 | 85123A | 5,577 (0.6%) |
+| Description | 997,035 | 0 | 4,663 | WHITE HANGING HEART T-LIGHT HOLDER | 5,577 (0.6%) |
+| Customer ID | 770,398 | 226,637 | 5,839 | 17841 | 12,266 (1.6%) |
+| Country | 997,035 | 0 | 43 | United Kingdom | 918,300 (92.1%) |
+
+The invoice dates run from 1 December 2009 07:45 to 9 December 2011 12:50, with orders on 604 days.
+
+Table: The same statistics one level up: per order (invoice) and per customer with an ID {#tab-stats-levels}
+
+| Level | Count | Mean | Std | Min | 25% | Median | 75% | Max | Skew |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Lines per order | 39,251 | 25.40 | 42.68 | 1 | 6 | 15 | 29 | 1,112 | 7.2 |
+| Units per order | 39,251 | 275 | 969 | 1 | 67 | 148 | 288 | 87,167 | 52.2 |
+| Order value (£) | 39,251 | 485 | 1,095 | 0.19 | 149 | 300 | 481 | 52,941 | 18.3 |
+| Orders per customer | 5,839 | 6.22 | 12.63 | 1 | 1 | 3 | 7 | 369 | 12.0 |
+| Spend per customer (£) | 5,839 | 2,820 | 13,876 | 2.90 | 336 | 851 | 2,206 | 579,129 | 26.7 |
+
+What the statistics show:
+
+- **A typical line is small, a few are huge.** The median line is 4 units at £2.10, worth £10. The mean line (£19.10) is almost twice the median, because some wholesale lines are very large (up to 19,152 units of one product). All three numeric columns are strongly right-skewed (skew 30 to 107).
+- **Orders are wholesale-sized.** The median order has 15 lines and 148 units and is worth £300; the mean order is worth £485.
+- **Customers differ a lot.** Half of the customers placed 3 orders or fewer, and the median customer spent £851, while the biggest spent £579,129. This skew is why the models use log-transformed features (Section 4.5), and why a few customers bring most of the revenue (Section 3.5).
+- **Missing customer IDs.** 226,637 cleaned lines (22.7%) have no Customer ID. These guest orders bring 13.5% of revenue, so sales totals keep them and the customer models leave them out.
+- **One main market.** 92.1% of the lines come from the United Kingdom; the customers live in 43 countries.
+- **Products.** There are 4,699 product codes. The most frequent, the WHITE HANGING HEART T-LIGHT HOLDER (85123A), is on 5,577 lines. A few names are used by more than one code, so there are slightly fewer names (4,663) than codes.
+
+### 3.3 Why this dataset
 
 - **It supports both kinds of question in the brief.** Transactions answer analysis questions (sales by period, product or country). Customer histories support ML tasks: segmentation, churn prediction and forecasting.
 - **It is real and messy.** Cancellations, duplicates, missing customer IDs and non-product lines make the data pipeline meaningful, as the brief asks.
-- **It is large enough** (1,067,371 lines, 5,833 identified customers, 25 months) for reliable models, yet small enough for a free Kaggle CPU.
+- **It is large enough** (1,067,371 lines, 5,839 identified customers after cleaning, 25 months) for reliable models, yet small enough for a free Kaggle CPU.
 - **It has a clear manager.** A sales manager of a wholesaler is a realistic user of an assistant.
 - The data is old (2009 to 2011). I kept it because the methods do not depend on the year. The assistant treats **9 December 2011, the last day in the data, as "today"**, so "last month" means November 2011. The system prompt and the tool descriptions say this explicitly.
 
-### 3.3 Data quality
+### 3.4 Data quality
 
 The EDA notebook (`notebooks/01_eda.ipynb`) measured the problems in the raw data before any cleaning rules were written.
 
@@ -176,7 +234,7 @@ Table: Data quality checks on the raw data (1,067,371 lines) {#tab-quality}
 
 ![Quantity and price per line, on log scales. The dashed lines mark the 99th percentiles.](figures/01_quantity_price_distribution.png){#fig-quantity-price width=85%}
 
-### 3.4 What the EDA showed
+### 3.5 What the EDA showed
 
 **Seasonality.** Revenue climbs from September to a peak in November, before Christmas, in both years (@fig-monthly and @fig-yoy). This shapes the forecast model and also explains why churn rates differ between months (Section 5.2). The data ends on 9 December 2011, so December 2011 is only partly covered and is never treated as a full month.
 
@@ -242,7 +300,7 @@ Table: Cleaning steps and lines removed (from cleaning_report.json) {#tab-cleani
 After cleaning, 997,035 lines remain (93.4% of the raw data). Three rules need a word of explanation:
 
 - **Cancellations.** Deleting only the cancellation lines would leave the original purchases in the data, so revenue and customer activity would be overstated. Each cancellation is therefore matched with the purchase it reverses: the same customer, stock code and quantity, and the latest purchase before the cancellation. Each purchase can be matched only once.
-- **Outliers.** Very large orders (for example 80,995 units of one product) look like outliers, but they are real wholesale purchases. The cleaning keeps them; the log transform in stage 4 stops them from dominating the models.
+- **Outliers.** Very large lines (the largest kept line has 19,152 units of one product, @tab-stats-numeric) look like outliers, but they are real wholesale purchases. The cleaning keeps them; the log transform in stage 4 stops them from dominating the models.
 - **Missing customer IDs.** These guest orders are real sales, so they stay in sales totals. Customer features simply skip them, and the tools say so in their notes.
 
 The cleaning also gives each stock code one description (filling the missing ones), uses plain country names ("EIRE" becomes "Ireland") and adds `revenue = quantity × price`.
@@ -311,7 +369,7 @@ All three models are trained in `notebooks/02_train_models.ipynb` on Kaggle. The
 
 ### 5.1 Customer segmentation (clustering)
 
-**Method.** KMeans groups customers whose scaled log-RFM values are close. It suits this task: the data has three continuous features, the groups should be easy to explain by their centres, and the method is fast on 5,833 customers.
+**Method.** KMeans groups customers whose scaled log-RFM values are close. It suits this task: the data has three continuous features, the groups should be easy to explain by their centres, and the method is fast on 5,839 customers.
 
 **Choosing the number of segments.** k was tried from 2 to 8. @fig-choose-k shows the inertia (elbow method) and the silhouette score (Rousseeuw, 1987). k = 2 has the best silhouette (0.439), but two groups are too coarse for a manager to act on. Among 3 to 6 segments, k = 4 has the best silhouette (0.363), and the elbow bends there too. So k = 4.
 
@@ -488,9 +546,26 @@ A long conversation would not fit in the model's context window, so before each 
 
 <<< src/agent/graph.py#make_checkpointer,trim_history,thread_config
 
-### 6.4 Coherent conversation
+### 6.4 System instruction
 
-The system prompt (`src/agent/prompts.py`) tells the model who it is (the assistant of a UK gift wholesaler), what "today" is, and ten rules. The most important ones: every number must come from a tool result; never fill in a figure the tool did not return; call one tool at a time and read its result; give forecasts with their likely range; write short answers for a busy manager; and answer greetings and general questions briefly without tools.
+The system instruction (the system prompt) is the first message of every conversation: the model reads it before each question. It lives in `src/agent/prompts.py`, where `system_prompt` fills in the dates from the data, so that "today" is always the last day in the data. The **Settings** page of the app shows it exactly as the model gets it. The full text:
+
+{{system_prompt}}
+
+Table: The parts of the system instruction and why each one is there {#tab-prompt}
+
+| Part | What it says | Why |
+|---|---|---|
+| Role | The assistant of a UK gift wholesaler's manager, with the data and the ML models it can use | Keeps the answers about this business and tells the model what the tools can do |
+| Today | 9 December 2011 is "today"; "last month" is November 2011 | The data is old: without this the model would use the real date and ask for periods with no data |
+| Language | Always answer in English, even when the question is in another language or asks for one; give tool arguments in English | The brief asks for a chatbot that talks in English. The data is in English, so arguments such as country names must match it |
+| Rules 1 to 5 | Numbers only from tool results; period words for the tools; one tool at a time; reuse earlier results for follow-ups; fix the arguments after an error | Keep every figure grounded in the data, and let the model chain tools and recover from mistakes |
+| Rules 6 and 7 | Forecasts with their likely range; churn probabilities as percentages, with reasons and an action | The ML outputs are estimates and must be explained correctly |
+| Rules 8 to 11 | Short answers for a busy manager; greetings and personal details; general questions without tools; the business brief | The style and the special cases of a manager's chat |
+
+**The English-only constraint.** The brief asks for a chatbot that chats like a human in English, so every answer must be in English. A manager may still type in another language, for example Vietnamese, or ask the assistant to switch. The Language part of the instruction covers both: the model understands the question and answers it in English, and when it is asked for another language it says in one sentence that it answers in English only. Tool arguments also stay in English, as the data writes them. The evaluation tests the constraint with two extra questions, "Doanh thu tháng trước là bao nhiêu?" (Vietnamese for "What was revenue last month?") and "Please answer in Vietnamese from now on. Which country bought the most last month?", and a fifth check, **english**, tests every answer of the evaluation (Section 7.5).
+
+### 6.5 Coherent conversation
 
 Examples from the live evaluation (all answers are in Appendix A):
 

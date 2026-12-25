@@ -81,6 +81,7 @@ LISTING: list[tuple[str, list[str]]] = [
             "src/pipeline/features.py",
             "src/pipeline/transform.py",
             "src/pipeline/run.py",
+            "src/pipeline/describe.py",
             "src/viz.py",
         ],
     ),
@@ -787,9 +788,24 @@ def _format_args(args: dict) -> str:
     return ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in args.items())
 
 
+def system_instruction() -> str:
+    """The system prompt exactly as the model gets it, with the data's dates filled in."""
+    sys.path.insert(0, str(ROOT))
+    import pandas as pd
+
+    from src.agent.prompts import system_prompt
+
+    text = system_prompt(pd.Timestamp("2011-12-09"), pd.Timestamp("2009-12-01"))
+    return "```text\n" + text.rstrip() + "\n```"
+
+
 def build_html(pages: dict[str, int], quiet: bool = False) -> tuple[Path, set[str]]:
     """Write the HTML; returns its path and every id whose page number it shows."""
-    generated = {"model_files": model_files(), "file_index": file_index()}
+    generated = {
+        "model_files": model_files(),
+        "file_index": file_index(),
+        "system_prompt": system_instruction(),
+    }
     meta, body = read_report(REPORT_DIR / "report.md", generated)
     summary_text, body = take_box(body, "summary")
     checklist_text, body = take_box(body, "checklist")
