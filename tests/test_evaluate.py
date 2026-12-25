@@ -1,6 +1,6 @@
 """Tests for the evaluation's grounding check (src/agent/evaluate.py), without an LLM."""
 
-from src.agent.evaluate import answer_figures, unsupported_figures
+from src.agent.evaluate import CONVERSATIONS, answer_figures, is_english, unsupported_figures
 
 TOOL_RESULT = {
     "revenue_gbp": 1439148.89,
@@ -38,3 +38,17 @@ def test_invented_numbers_are_flagged():
     answer = "Revenue was £1.2M from 1,500 orders; customer 14646 has a 22% chance of leaving."
     assert unsupported_figures(answer, [TOOL_RESULT]) == ["£1.2M", "1,500", "22%"]
     assert unsupported_figures("Hello Lan! Sales were £800K.", []) == ["£800K"]
+
+
+def test_answers_in_vietnamese_are_not_english():
+    assert is_english("Sales last month were £1.44M, 34% more than in October.")
+    assert is_english("Your name is Lan.")
+    assert is_english("I answer in English only. The United Kingdom bought the most.")
+    assert not is_english("Doanh thu tháng trước là £1.44M, tăng 34% so với tháng 10.")
+    assert not is_english("")
+
+
+def test_the_evaluation_tests_the_english_only_rule():
+    language = [q for conversation in CONVERSATIONS for q in conversation if q.language]
+    assert len(language) == 2 and not is_english(language[0].text)
+    assert "answer in Vietnamese" in language[1].text

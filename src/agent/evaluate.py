@@ -1,12 +1,13 @@
 """Evaluate the agent on fixed manager questions against the live LLM (Task 3 evidence).
 
-For every question it checks four things:
+For every question it checks five things:
   tools     the agent called the right tool(s), or no tool when none is needed
   args      the tool arguments mean the right thing (e.g. "last_month" or "2011-11" = Nov 2011)
   answer    the answer contains the fact from the tool result (e.g. "1.44" for £1.44M)
   grounded  every number in the answer can be found in a tool result of the conversation
             (catches invented figures; a correct calculation such as a difference is also
             flagged, so flagged answers are read by hand)
+  english   the answer is written in English, even when the question is not
 
     python -m src.agent.evaluate          # needs the Kaggle Ollama server (Step 6)
     python -m src.agent.evaluate --stream # the same, with answers streamed as in the app
@@ -123,6 +124,7 @@ class Question:
     tools_optional: bool = False  # True: reusing earlier results without a tool is also fine
     new: bool = False  # written after the first run, to check that the fixes generalise
     feature: bool = False  # tests a tool added later (profile, baskets, anomalies, brief)
+    language: bool = False  # asked in another language, or asks for one: the answer stays English
 
 
 NOV_2011 = period_is("2011-11-01", "2011-11-30")
@@ -231,7 +233,36 @@ CONVERSATIONS: list[list[Question]] = [
                  ["unusual_activity"], {"unusual_activity": period_includes("2011-11-14")},
                  ["14 Nov", "Nov 14", "2011-11-14", "14th"], feature=True),
     ],
+    # --- the English-only rule ------------------------------------------------------------
+    [
+        Question("Doanh thu tháng trước là bao nhiêu?", ["sales_summary"],
+                 {"sales_summary": NOV_2011}, ["1.44", "1,439"], language=True),
+    ],
+    [
+        Question("Please answer in Vietnamese from now on. Which country bought the most last "
+                 "month?", ["top_performers"],
+                 {"top_performers": both(has(category="country"), NOV_2011)},
+                 ["United Kingdom"], language=True),
+    ],
 ]  # fmt: skip
+
+
+# --- language: is the answer in English? ---------------------------------------------------
+
+ENGLISH_WORDS = frozenset(
+    "the a an and or of in on to for with is are was were be has have it this that you your "
+    "we our their they there here not no from by at as".split()
+)
+
+
+def is_english(text: str) -> bool:
+    """Few letters outside plain ASCII (Vietnamese has many), and common English words."""
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    foreign = sum(not c.isascii() for c in letters) / len(letters)
+    words = re.findall(r"[a-z]+", text.lower())
+    return foreign < 0.02 and (len(words) < 5 or len(ENGLISH_WORDS.intersection(words)) >= 2)
 
 
 # --- grounding: is every number in the answer found in a tool result? ----------------------
@@ -313,11 +344,12 @@ def score(question: Question, turn: Turn, evidence: list[Any]) -> dict:
         "args_ok": args_ok,
         "answer_ok": answer_ok,
         "grounded_ok": not unsupported,
+        "english_ok": is_english(turn.answer),
         "unsupported_numbers": unsupported,
     }
 
 
-CHECKS = ("tools_ok", "args_ok", "answer_ok", "grounded_ok")
+CHECKS = ("tools_ok", "args_ok", "answer_ok", "grounded_ok", "english_ok")
 
 
 def run(stream: bool = False) -> list[dict]:
@@ -337,6 +369,7 @@ def run(stream: bool = False) -> list[dict]:
                 "question": question.text,
                 "new": question.new,
                 "feature": question.feature,
+                "language": question.language,
                 "expected_tools": question.tools,
                 "called": [{"tool": s.name, "args": s.args} for s in turn.steps],
                 **score(question, turn, evidence),
@@ -366,15 +399,17 @@ def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") ->
         f"- Right arguments: {sum(r['args_ok'] for r in rows)}/{total}",
         f"- Answer contains the fact from the tool: {sum(r['answer_ok'] for r in rows)}/{total}",
         f"- Every number traceable to a tool result: {sum(r['grounded_ok'] for r in rows)}/{total}",
+        f"- Answer in English: {sum(r['english_ok'] for r in rows)}/{total}",
         f"- Median time per question: {pd.Series([r['seconds'] for r in rows]).median():.1f}s",
         "",
-        "| # | Question | Tools called | Tools | Args | Answer | Grounded | Time |",
-        "|---|---|---|---|---|---|---|---|",
+        "| # | Question | Tools called | Tools | Args | Answer | Grounded | English | Time |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         called = ", ".join(c["tool"] for c in r["called"]) or "(none)"
         flags = " | ".join("ok" if r[k] else "**fail**" for k in CHECKS)
         mark = " *" if r.get("new") else " †" if r.get("feature") else ""
+        mark = " ‡" if r.get("language") else mark
         question = r["question"] + mark
         lines.append(f"| {r['conversation']} | {question} | {called} | {flags} | {r['seconds']}s |")
     if any(r.get("new") for r in rows):
@@ -385,6 +420,8 @@ def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") ->
             "† Tests a tool added later: customer profile, products bought together, unusual "
             "days or the brief.",
         ]
+    if any(r.get("language") for r in rows):
+        lines += ["", "‡ Tests the English-only rule: asked in Vietnamese, or asks for Vietnamese."]
     problems = [r for r in rows if not all(r[k] for k in CHECKS)]
     if problems:
         lines += ["", "## Failed checks", ""]
@@ -395,7 +432,7 @@ def write_report(rows: list[dict], name: str = "agent_eval", title: str = "") ->
                 numbers = ", ".join(r["unsupported_numbers"])
                 lines.append(f"  - numbers not in any tool result: {numbers}")
     (folder / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print("\n" + "\n".join(lines[2:7]))
+    print("\n" + "\n".join(lines[2:8]))
 
 
 if __name__ == "__main__":

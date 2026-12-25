@@ -10,7 +10,7 @@ from __future__ import annotations
 import streamlit as st
 
 import src.tools as tools
-from src.agent import graph, llm
+from src.agent import graph, llm, prompts
 from src.config import get_settings
 from src.tools.customers import customer_profile as profile_tool
 from src.tools.products import bought_together as bought_together_tool
@@ -83,6 +83,13 @@ def basket_products() -> list[str]:
     counts = baskets.matrix.sum(axis=0).A1
     top = counts.argsort()[::-1][:40]
     return [str(baskets.codes[i]) for i in top]
+
+
+@st.cache_data(show_spinner=False)
+def system_instruction() -> str:
+    """The system prompt exactly as the agent gets it, with today's date filled in."""
+    store = tools.get_store()
+    return prompts.system_prompt(store.today, store.data_start)
 
 
 @st.cache_data(ttl=30, show_spinner=False)

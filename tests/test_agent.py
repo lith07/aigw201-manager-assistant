@@ -165,6 +165,13 @@ def test_system_prompt_states_the_date_rule():
     assert "likely range" in prompt
 
 
+def test_system_prompt_keeps_the_answers_in_english():
+    prompt = system_prompt(pd.Timestamp("2011-12-09"), pd.Timestamp("2009-12-01"))
+    language = prompt[prompt.index("Language:") : prompt.index("Rules:")]
+    assert "always answer in English, whatever language the manager writes in" in language
+    assert "Vietnamese" in language and "in English only" in language
+
+
 def test_real_tools_have_room_in_the_context():
     """The 6 tool schemas + prompt + trimmed history must fit the model's context window."""
     import json

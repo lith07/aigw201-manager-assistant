@@ -73,7 +73,10 @@ ANSWER = "The United Kingdom brought in £7.62M, far ahead of the Netherlands (�
 
 def start_app(monkeypatch, tmp_path, *replies, model=None, online=True) -> AppTest:
     monkeypatch.setenv("MEMORY_DB_PATH", str(tmp_path / "memory.sqlite"))
-    monkeypatch.setattr(tools, "get_store", lambda: SimpleNamespace(churn_scores=None))
+    store = SimpleNamespace(
+        churn_scores=None, today=pd.Timestamp("2011-12-09"), data_start=pd.Timestamp("2009-12-01")
+    )
+    monkeypatch.setattr(tools, "get_store", lambda: store)
     cards = [overview.Card("Revenue, Nov 2011", "£1.44M", "+34.1%", "vs Oct 2011")]
     monkeypatch.setattr(overview, "headline", lambda store: ("Nov 2011", cards))
     alert = overview.Alert(
@@ -224,6 +227,10 @@ def test_settings_page_shows_the_model_and_the_ratings(monkeypatch, tmp_path):
     assert app.title[0].value == "Settings"
     assert [m.label for m in app.metric] == ["Thumbs up", "Thumbs down"]
     assert any(b.label == "Test the connection" for b in app.button)
+    instruction = app.code[0].value
+    assert instruction.startswith("You are the Retail Manager Assistant")
+    assert "always answer in English" in instruction
+    assert "Today is Friday 09 December 2011" in instruction
 
 
 def test_dashboard_page_shows_without_the_model(monkeypatch, tmp_path):

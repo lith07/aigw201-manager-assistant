@@ -1,4 +1,4 @@
-"""The Settings page: the language model connection, the data, the look, and the answer ratings."""
+"""The Settings page: the model, the data, the look, the ratings and the system instruction."""
 
 from __future__ import annotations
 
@@ -40,7 +40,9 @@ with right, st.container(border=True, key="card-data", height="stretch"):
     st.markdown(
         "- **Segments**: RFM + KMeans (4 groups)\n"
         "- **Chance of leaving**: XGBoost churn model with SHAP reasons\n"
-        "- **Forecast**: Poisson regression on daily revenue"
+        "- **Forecast**: Poisson regression on daily revenue\n"
+        "- **Bought together**: Apriori association rules on baskets\n"
+        "- **Unusual days**: Isolation Forest on daily sales"
     )
     st.caption("The assistant only quotes figures that a tool returned.")
 
@@ -60,3 +62,12 @@ with right, st.container(border=True, key="card-ratings", height="stretch"):
     up.metric("Thumbs up", rated["up"])
     down.metric("Thumbs down", rated["down"])
     st.caption("Rate an answer with the thumbs under it; the ratings are kept with the chats.")
+
+with st.container(border=True, key="card-prompt"):
+    st.subheader("System instruction", anchor=False)
+    st.caption(
+        "What the language model is told at the start of every conversation "
+        '(`src/agent/prompts.py`): its role, what "today" is, the English-only rule, and '
+        "the rules for numbers and tools."
+    )
+    st.code(resources.system_instruction(), language=None, wrap_lines=True, height=360)
