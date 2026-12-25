@@ -1,11 +1,13 @@
 """The agent: a LangGraph loop in which the LLM decides when to call a tool (function calling).
 
-    START -> agent --(tool calls?)--> tools -> agent -> ... --(no tool calls)--> END
+    START -> agent --(tool calls?)--> tools -> agent -> ... --(no tool calls)--> english -> END
 
 - agent: the LLM (qwen2.5:7b on Ollama) sees the system prompt, the conversation and the tool
   schemas. It either answers or asks for one or more tool calls.
 - tools: LangGraph's ToolNode runs the requested tools and adds their results to the
   conversation; the LLM then reads them and answers, or calls more tools (chaining).
+- english: the answer must be in English (language.py). One that is not is rewritten in
+  English here, whatever the question asked for.
 
 Memory: a SqliteSaver checkpointer stores every message of a conversation (a "thread") in
 data/memory.sqlite, so follow-up questions work and a conversation survives an app restart.
@@ -40,6 +42,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from src.agent.language import REWRITE_PROMPT, EnglishGate, is_english, with_reminder
 from src.agent.llm import client_kwargs
 from src.agent.prompts import system_prompt
 from src.config import Settings, get_settings
@@ -47,7 +50,7 @@ from src.tools import ALL_TOOLS, get_store
 
 CONTEXT_TOKENS = 16_384  # same as OLLAMA_CONTEXT_LENGTH in notebooks/03_ollama_server.ipynb
 HISTORY_TOKENS = 8_000  # leaves room for the system prompt, the tool schemas and the answer
-MAX_STEPS = 12  # graph steps per question (about 5 rounds of tool calls): stops endless loops
+MAX_STEPS = 13  # graph steps per question (about 5 rounds of tool calls): stops endless loops
 GAVE_UP = (
     "Sorry, I could not finish this answer with the data tools. "
     "Could you ask it in a simpler or more specific way?"
@@ -103,25 +106,40 @@ def build_agent(
     if prompt is None:
         store = get_store()
         prompt = system_prompt(store.today, store.data_start)
-    model = (llm or make_llm()).bind_tools(tools)
+    base = llm or make_llm()
+    model = base.bind_tools(tools)
 
     def agent(state: MessagesState) -> dict:
-        history = trim_history(state["messages"])
+        history = with_reminder(trim_history(state["messages"]))
         return {"messages": [model.invoke([SystemMessage(prompt), *history])]}
 
+    def english(state: MessagesState) -> dict:
+        """The answer stays as it is if it is in English; otherwise it is rewritten in English
+        and replaces the first one (same message id)."""
+        answer = state["messages"][-1]
+        text = str(answer.content)
+        if not text.strip() or is_english(text):
+            return {}
+        rewritten = base.invoke([SystemMessage(REWRITE_PROMPT), HumanMessage(text)])
+        return {"messages": [AIMessage(str(rewritten.content).strip(), id=answer.id)]}
+
     def route(state: MessagesState) -> str:
-        """Tool calls -> "tools", else the answer is done. (LangGraph's tools_condition, but
-        an empty conversation, after Retry removed its only question, is fine too.)"""
+        """Tool calls -> "tools", an answer -> "english" (then the end). An empty
+        conversation, after Retry removed its only question, ends at once."""
         last = state["messages"][-1] if state["messages"] else None
-        return "tools" if isinstance(last, AIMessage) and last.tool_calls else END
+        if isinstance(last, AIMessage) and last.tool_calls:
+            return "tools"
+        return "english" if isinstance(last, AIMessage) else END
 
     graph = StateGraph(MessagesState)
     graph.add_node("agent", agent)
     # handle_tool_errors: a failing tool returns an error message to the LLM instead of crashing.
     graph.add_node("tools", ToolNode(tools, handle_tool_errors=True))
+    graph.add_node("english", english)
     graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", route, ["tools", END])
+    graph.add_conditional_edges("agent", route, ["tools", "english", END])
     graph.add_edge("tools", "agent")
+    graph.add_edge("english", END)
     return graph.compile(checkpointer=checkpointer)
 
 
@@ -204,7 +222,8 @@ def ask(
     on_message is called with each new message as soon as it exists (a tool call, a tool
     result, the answer), so the app can show progress while the model works. on_token is
     called with each piece of text the LLM writes, so the app can show the answer as it is
-    written.
+    written; an answer that does not start in English is not passed on (EnglishGate), since
+    the "english" node replaces it.
     If the LLM server fails, a short note is saved as the answer (the conversation stays
     question/answer/question...) and the error is raised for the caller to explain. If the run
     is stopped (the app's Stop button, Ctrl+C), the text written so far is saved with a note.
@@ -212,6 +231,7 @@ def ask(
     config = thread_config(thread_id)
     messages: list[BaseMessage] = [HumanMessage(question)]
     written: list[str] = []  # the text of the LLM reply being written now
+    gate = EnglishGate(on_token) if on_token else None
 
     def finish_with(text: str) -> None:
         saved = agent.get_state(config).values.get("messages", []) if agent.checkpointer else []
@@ -223,7 +243,7 @@ def ask(
         ]
         messages.extend([*notes, AIMessage(text)])
         if agent.checkpointer:  # keep the saved conversation the same as what was shown
-            agent.update_state(config, {"messages": [*notes, messages[-1]]}, as_node="agent")
+            agent.update_state(config, {"messages": [*notes, messages[-1]]}, as_node="english")
 
     modes = ["updates", "messages"] if on_token else ["updates"]
     stream = agent.stream({"messages": messages[:1]}, config, stream_mode=modes)
@@ -235,10 +255,12 @@ def ask(
                     text = str(piece.text)
                     if text:
                         written.append(text)
-                        on_token(text)
+                        gate.feed(text)
                 continue
             for change in chunk.values():
                 for message in (change or {}).get("messages", []):
+                    if gate:
+                        gate.end()  # a short English answer is passed on now
                     written.clear()  # that reply is complete; the next one starts empty
                     messages.append(message)
                     if on_message:
@@ -267,7 +289,7 @@ def forget_last_turn(agent, thread_id: str) -> str | None:
         return None
     removed = messages[starts[-1] :]
     agent.update_state(
-        config, {"messages": [RemoveMessage(id=m.id) for m in removed]}, as_node="agent"
+        config, {"messages": [RemoveMessage(id=m.id) for m in removed]}, as_node="english"
     )
     return str(removed[0].content)
 

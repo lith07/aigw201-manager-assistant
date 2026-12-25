@@ -118,6 +118,7 @@ LISTING: list[tuple[str, list[str]]] = [
             "src/agent/__init__.py",
             "src/agent/llm.py",
             "src/agent/prompts.py",
+            "src/agent/language.py",
             "src/agent/graph.py",
             "src/agent/__main__.py",
             "src/agent/evaluate.py",

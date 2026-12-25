@@ -517,6 +517,8 @@ def answer(question: str) -> None:
                 think()
             elif isinstance(message, ToolMessage):
                 think()
+            elif isinstance(message, AIMessage) and message.content:
+                box.markdown(plain(str(message.content)))  # also an answer rewritten in English
 
         think(new_word=False)
         start = time.perf_counter()
