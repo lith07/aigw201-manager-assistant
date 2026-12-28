@@ -32,13 +32,13 @@ CONTENT_WIDTH_PX = 660  # A4 minus 17 mm margins, at 96 px per inch
 PAGE_REF_MARK = "#"  # text of a link that Word turns into a PAGEREF field
 
 WORD_CSS = """
-body { font-family: "Segoe UI"; font-size: 10.5pt; color: #1d2330; }
+body { font-family: "Times New Roman"; font-size: 11.5pt; color: #000000; }
 p { margin: 0 0 6pt 0; line-height: 125%; }
 li { margin: 0 0 2pt 0; }
-h1 { font-size: 21pt; color: #1c6dd0; margin: 0 0 10pt 0; font-weight: bold; }
-h2 { font-size: 15pt; color: #1d2330; margin: 16pt 0 6pt 0; font-weight: bold; }
-h3 { font-size: 12pt; color: #1d2330; margin: 12pt 0 4pt 0; font-weight: bold; }
-h4 { font-size: 10.5pt; margin: 8pt 0 3pt 0; font-weight: bold; }
+h1 { font-size: 24pt; color: #2f5496; margin: 0 0 10pt 0; font-weight: bold; }
+h2 { font-size: 17pt; color: #1f4e79; margin: 16pt 0 6pt 0; font-weight: bold; }
+h3 { font-size: 13.5pt; color: #2e74b5; margin: 12pt 0 4pt 0; font-weight: bold; }
+h4 { font-size: 12pt; color: #1f4e79; margin: 8pt 0 3pt 0; font-weight: bold; }
 a { color: #1c6dd0; text-decoration: none; }
 table { border-collapse: collapse; margin: 0 0 8pt 0; }
 th { background: #eef1f5; font-weight: bold; text-align: left; }
@@ -58,12 +58,12 @@ p.file-info, p.nb-cell-label { font-size: 8pt; color: #5b6372; margin: 0 0 3pt 0
 div.nb-md p { font-size: 9pt; color: #5b6372; }
 div.note, div.summary-box, div.link-box { background: #f5f7fa; border-left: solid #1c6dd0 3pt;
                                           padding: 4pt 8pt; margin: 0 0 8pt 0; }
-div.summary-box { margin-top: 30pt; }
 div.qa { border: solid #dde1e7 1pt; padding: 4pt 6pt; margin: 0 0 8pt 0; }
-p.module { color: #1c6dd0; font-weight: bold; margin-top: 60pt; }
-p.title { font-size: 26pt; font-weight: bold; margin: 12pt 0 6pt 0; }
-p.subtitle { font-size: 13pt; color: #5b6372; margin: 0 0 24pt 0; }
-p.toc-title { font-size: 15pt; font-weight: bold; margin: 0 0 8pt 0; }
+p.title { font-size: 25pt; font-weight: bold; text-align: center; margin: 30pt 0 6pt 0; }
+p.subtitle { font-size: 13pt; font-style: italic; color: #404040; text-align: center;
+             margin: 0 0 30pt 0; }
+p.toc-title { font-size: 20pt; font-weight: bold; color: #2f5496; text-align: center;
+              margin: 0 0 8pt 0; }
 """
 
 SPACER = '<p style="font-size:4pt;margin:0">&nbsp;</p>'
@@ -126,6 +126,46 @@ def inline_code_colours(page: str) -> str:
     return re.sub(r'<span class="([\w-]+)">', span, page)
 
 
+def word_cover(match: re.Match) -> str:
+    """The Greenwich cover for Word: logo, the module box between two blue cells, the details."""
+    cover = match[0]
+
+    def text(css: str) -> str:
+        found = re.search(rf'class="{css}">(.*?)</', cover, flags=re.S)
+        return found[1] if found else ""
+
+    logo = re.search(r'<img class="logo" src="([^"]+)"', cover)[1]
+    width = 368  # 97 mm, as in the template
+    with Image.open(url2pathname(urlparse(logo).path)) as image:
+        height = round(width * image.height / image.width)
+    details = re.search(r'<table class="meta">(.*?)</table>', cover, flags=re.S)[1]
+    details = re.sub(
+        r"<tr><td>(.*?)</td><td>(.*?)</td></tr>",
+        r'<tr><td style="border:solid black 1pt;padding:4pt 6pt;font-size:13pt;width:41%">\1</td>'
+        r'<td style="border:solid black 1pt;padding:4pt 6pt;font-size:13pt;text-align:center">'
+        r"\2</td></tr>",
+        details,
+    )
+    band = 'style="background:#1f497d;border:none;width:13%"'
+    subtitle = text("subtitle")
+    return (
+        f'<p style="text-align:center;margin:40pt 0 70pt 0"><img src="{logo}" width="{width}" '
+        f'height="{height}"></p>'
+        '<table style="width:100%;border-collapse:collapse"><tr>'
+        f"<td {band}>&nbsp;</td>"
+        '<td style="border:solid #002060 1pt;padding:16pt 8pt;text-align:center">'
+        '<p style="text-align:center;color:#1f497d;font-size:20pt;font-weight:bold;margin:0">'
+        "UNIVERSITY OF GREENWICH</p>"
+        f'<p style="text-align:center;font-size:25pt;margin:6pt 0">{text("module")}</p>'
+        '<p style="text-align:center;color:#f79646;font-size:20pt;font-weight:bold;margin:0">'
+        f"{text('kind')}</p></td>"
+        f"<td {band}>&nbsp;</td></tr></table>"
+        f'<p class="title">{text("title")}</p>'
+        + (f'<p class="subtitle">{subtitle}</p>' if subtitle else "")
+        + f'<table style="width:84%;margin-left:8%;border-collapse:collapse">{details}</table>'
+    )
+
+
 def word_html(page: str) -> str:
     """The PDF's HTML, simplified for Word's HTML import."""
     body = re.search(r"<body>(.*)</body>", page, flags=re.S)[1]
@@ -153,7 +193,7 @@ def word_html(page: str) -> str:
     # Contents: Word builds its own, with page numbers.
     body = re.sub(
         r'<nav class="toc">.*?</nav>',
-        f'{PAGE_BREAK}<p class="toc-title">Contents</p><p>[[TOC]]</p>',
+        f'{PAGE_BREAK}<p class="toc-title">Table of Contents</p><p>[[TOC]]</p>',
         body,
         flags=re.S,
     )
@@ -175,19 +215,14 @@ def word_html(page: str) -> str:
     body = re.sub(r"<figure([^>]*)>", r'<div class="figure"\1>', body).replace(
         "</figure>", "</div>"
     )
+    body = re.sub(r'<section class="cover">.*?</section>', word_cover, body, count=1, flags=re.S)
     body = re.sub(r"</?(?:section|nav|main)\b[^>]*>", "", body)
-    body = re.sub(r'<div class="module">(.*?)</div>', r'<p class="module">\1</p>', body)
-    body = re.sub(r'<h1 class="title">(.*?)</h1>', r'<p class="title">\1</p>', body)
-    body = re.sub(r'<div class="subtitle">(.*?)</div>', r'<p class="subtitle">\1</p>', body)
-    body = body.replace('<div class="spacer"></div>', "")
 
     # Page breaks: after the cover, before each part and each numbered section.
-    body = re.sub(r'(<h2 id="submission-checklist")', rf"{PAGE_BREAK}\1", body, count=1)
-    body = re.sub(
-        r'<table class="meta">.*?</table>',  # the cover's details: no lines
-        lambda m: m[0].replace("<td>", '<td style="border:none;padding:2pt 18pt 2pt 0">'),
-        body,
-        flags=re.S,
+    body = body.replace(  # on the first paragraph only: Word repeats a div's style on each one
+        '<div class="summary-box"><p>',
+        '<div class="summary-box"><p style="page-break-before:always">',
+        1,
     )
     body = re.sub(r'(<h1 [^>]*class="part")', rf"{PAGE_BREAK}\1", body)
     body = re.sub(r'(</h1>\s*<h2 [^>]*?) class="section"', r"\1", body)  # part title + section
@@ -262,7 +297,7 @@ try {
     $footer = $doc.Sections.Item(1).Footers.Item(1)
     $range = $footer.Range
     $range.Text = "AIGW201 Coursework: Retail Manager AI Assistant`tPage "
-    $range.Font.Name = 'Segoe UI'; $range.Font.Size = 8; $range.Font.Color = 0x988F8A
+    $range.Font.Name = 'Times New Roman'; $range.Font.Size = 9; $range.Font.Color = 0x7F7F7F
     $range.ParagraphFormat.TabStops.ClearAll()
     $right = $setup.PageWidth - $setup.LeftMargin - $setup.RightMargin
     $null = $range.ParagraphFormat.TabStops.Add($right, 2)

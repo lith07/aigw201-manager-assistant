@@ -366,16 +366,16 @@ If pip ever has to change a loaded library, the notebook stops with a clear "res
 
 ## 12. The report (PDF)
 
-The coursework is submitted as one PDF of at most 5 MB, with selectable code. After the cover, a "Submission checklist" page maps each item of the brief to its page, and the PDF has the three parts the brief asks for:
+The coursework is submitted as one PDF of at most 5 MB, with selectable code. It follows the university's coursework template: the University of Greenwich cover (logo in `report/assets/`, the module box on a blue band, the student's name, ID, lecturer and date), a one-column table of contents with dotted leaders, Times New Roman text and blue headings. After the contents, a summary and a "Submission checklist" map each item of the brief to its page, and the PDF has the three parts the brief asks for:
 
-- **Part 1: Project Report (ReadMe)**, from `report/report.md`, with the key functions shown as excerpts of the real code (`<<< path#function` lines in `report.md`), the figures from the Kaggle notebooks, the architecture diagram (`report/figures/00_architecture.svg`), screenshots of the app with the live model, and Appendix A: every question, tool call and answer of the final evaluation (`report/agent_eval.json`).
+- **Part 1: Project Report (ReadMe)**, from `report/report.md`, with the key functions shown as excerpts of the real code (`<<< path#function` lines in `report.md`), the figures from the Kaggle notebooks, the architecture diagram (`report/figures/00_architecture.svg`), screenshots of the app, the conclusion, further development and reflection, the Declaration of AI Use, and Appendix A: every question, tool call and answer of the final evaluation (`report/agent_eval.json`).
 - **Part 2: Trained Model Artifact**: the shared link to the models, the model files with their sizes and SHA-256 checksums, and how to load them.
 - **Part 3: Project Code Repository**: this README and every configuration file, notebook, Python module and test, with a file index.
 
-The block at the top of `report/report.md` holds the cover page (name, student ID, class, lecturer, date) and the shared model link; fill these in before the final build.
+The block at the top of `report/report.md` holds the cover page (name, student ID, lecturer, date) and the shared model link; fill these in before the final build. Figures 20 and 21 (products bought together, unusual days) are drawn from the real data with `python report/model_figures.py`.
 
 ```powershell
-python report/build_pdf.py          # writes report/AIGW201_report.pdf (about 190 pages, 2.5 MB)
+python report/build_pdf.py          # writes report/AIGW201_report.pdf
 python report/build_pdf.py --html   # only report/build/report.html, to check in a browser
 python report/build_docx.py         # the same report as report/AIGW201_report.docx (needs Microsoft Word)
 ```

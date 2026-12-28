@@ -8,6 +8,7 @@
     .t { font-size: 12px; font-weight: 600; }
     .s { font-size: 10.5px; }
     .x { font-size: 10px; }
+    .xs { font-size: 8.6px; }
     .lbl { font-size: 10px; fill: #5b6372; }
     .ln { stroke: #5b6372; stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
     .box { fill: #ffffff; rx: 6; }
@@ -27,19 +28,20 @@
 
   <rect x="150" y="48" width="262" height="44" class="box" stroke="#9bbbe8"/>
   <text x="162" y="66" class="t">Streamlit app (app.py, views/)</text>
-  <text x="162" y="82" class="s">Assistant chat page · Dashboard page</text>
+  <text x="162" y="82" class="s">pages: Assistant · Insights · Customers · Settings</text>
   <line x1="281" y1="92" x2="281" y2="108" class="ln"/>
 
   <rect x="150" y="110" width="262" height="60" class="box" stroke="#9bbbe8"/>
   <text x="162" y="128" class="t">LangGraph agent (src/agent)</text>
-  <text x="162" y="144" class="s">LLM node ⇄ tool node loop, system prompt</text>
+  <text x="162" y="144" class="s">LLM ⇄ tools loop, English check, system prompt</text>
   <text x="162" y="160" class="s">memory: SqliteSaver → data/memory.sqlite</text>
   <line x1="281" y1="170" x2="281" y2="186" class="ln"/>
 
   <rect x="150" y="188" width="262" height="60" class="box" stroke="#9bbbe8"/>
-  <text x="162" y="206" class="t">6 tools for function calling (src/tools)</text>
-  <text x="162" y="222" class="x">sales_summary · sales_trend · top_performers</text>
-  <text x="162" y="238" class="x">customer_segments · churn_risk · revenue_forecast</text>
+  <text x="162" y="203" class="t">10 tools for function calling (src/tools)</text>
+  <text x="162" y="215" class="xs">sales_summary · sales_trend · top_performers · business_brief</text>
+  <text x="162" y="226" class="xs">customer_segments · churn_risk · revenue_forecast</text>
+  <text x="162" y="237" class="xs">customer_profile · bought_together · unusual_activity</text>
   <line x1="281" y1="248" x2="281" y2="264" class="ln"/>
 
   <rect x="150" y="266" width="262" height="44" class="box" stroke="#9bbbe8"/>
@@ -79,7 +81,7 @@
   <line x1="647" y1="335" x2="647" y2="312" class="ln"/>
 
   <!-- note -->
-  <text x="130" y="350" class="lbl">Only the language model runs on the GPU. The data, the three ML models</text>
+  <text x="130" y="350" class="lbl">Only the language model runs on the GPU. The data, the ML models</text>
   <text x="130" y="364" class="lbl">and the tools stay on the laptop, so every figure in an answer is</text>
   <text x="130" y="378" class="lbl">computed by Python code, not by the language model.</text>
 </svg>

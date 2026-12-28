@@ -2,8 +2,9 @@
 
     streamlit run app.py
 
-Three pages in the sidebar: the assistant (views/chat.py), Insights, a dashboard
-(views/dashboard.py), and Settings (views/settings.py). The app, the data, the ML models and
+Four pages in the sidebar: the assistant (views/chat.py), Insights, a dashboard
+(views/dashboard.py), Customers, one customer's profile (views/customers.py), and Settings
+(views/settings.py). The app, the data, the ML models and
 the conversation memory run on this computer. The LLM (qwen2.5:7b) runs on a Kaggle GPU
 (notebooks/03_ollama_server.ipynb), reached through the OLLAMA_BASE_URL and OLLAMA_API_TOKEN
 settings in .env. The colours, font and the light and dark themes are in .streamlit/config.toml;

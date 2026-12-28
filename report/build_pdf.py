@@ -40,6 +40,7 @@ REPORT_DIR = ROOT / "report"
 BUILD_DIR = REPORT_DIR / "build"
 OUTPUT_PDF = REPORT_DIR / "AIGW201_report.pdf"
 MAX_PDF_MB = 5.0
+LOGO = REPORT_DIR / "assets" / "greenwich_fpt_logo.png"  # the university's cover logo
 
 BROWSERS = [
     Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
@@ -145,7 +146,15 @@ LISTING: list[tuple[str, list[str]]] = [
         ],
     ),
     ("Automated tests", ["tests/*.py"]),
-    ("Report builder", ["report/build_pdf.py", "report/style.css", "report/build_docx.py"]),
+    (
+        "Report builder",
+        [
+            "report/build_pdf.py",
+            "report/style.css",
+            "report/build_docx.py",
+            "report/model_figures.py",
+        ],
+    ),
 ]
 # Folders whose Python files must all appear in Part 3 (checked at build time).
 CODE_FOLDERS = ["src", "views", "tests", "report"]
@@ -596,36 +605,41 @@ def take_box(body: str, name: str) -> tuple[str, str]:
     return match[1], body.replace(match[0], "")
 
 
-def cover(meta: dict[str, str], summary: str) -> str:
+def cover(meta: dict[str, str], kind: str = "COURSEWORK") -> str:
+    """The University of Greenwich cover: logo, module box on a band, title, student details."""
     rows = [
-        ("Student", meta.get("student_name", "")),
-        ("Student ID", meta.get("student_id", "")),
-        ("Class", meta.get("class", "")),
-        ("Lecturer", meta.get("lecturer", "")),
-        ("Submitted", meta.get("date", "")),
-        ("Trained models", meta.get("model_link", "")),
+        ("Student name", meta.get("student_name", "")),
+        ("ID number (00xxxxxxx)", meta.get("student_id", "")),
+        ("Lecturer/Tutor name", meta.get("lecturer", "")),
+        ("Student submission date", meta.get("date", "")),
     ]
     table = "".join(
-        f"<tr><td>{html.escape(k)}</td><td>{Markdown().inline(v)}</td></tr>" for k, v in rows if v
+        f"<tr><td>{html.escape(k)}</td><td>{Markdown().inline(v)}</td></tr>" for k, v in rows
     )
+    subtitle = meta.get("subtitle", "")
     return f"""
 <section class="cover">
-  <div class="module">{html.escape(meta.get("module", ""))}</div>
+  <img class="logo" src="{LOGO.as_uri()}" alt="University of Greenwich and FPT Education">
+  <div class="band"><div class="stripe"></div></div>
+  <div class="box">
+    <div class="uni">UNIVERSITY OF GREENWICH</div>
+    <div class="module">{html.escape(meta.get("module", ""))}</div>
+    <div class="kind">{html.escape(kind)}</div>
+  </div>
   <h1 class="title">{html.escape(meta.get("title", ""))}</h1>
-  <div class="subtitle">{html.escape(meta.get("subtitle", ""))}</div>
+  {f'<div class="subtitle">{html.escape(subtitle)}</div>' if subtitle else ""}
   <table class="meta">{table}</table>
-  <div class="spacer"></div>
-  <div class="summary-box">{summary}</div>
 </section>"""
 
 
 def table_of_contents(entries: list[tuple[int, str, str]], pages: dict[str, int]) -> str:
+    """One column, a dotted leader to each page number, as in the university's template."""
     items = "".join(
-        f'<li class="h{level}"><a href="#{a}">{t}</a>'
+        f'<li class="h{level}"><a class="t" href="#{a}">{t}</a><span class="dots"></span>'
         f'<a class="pg" href="#{a}">{pages.get(a, "00")}</a></li>'
         for level, a, t in entries
     )
-    return f'<nav class="toc"><h2 id="contents">Contents</h2><ol>{items}</ol></nav>'
+    return f'<nav class="toc"><h2 id="contents">Table of Contents</h2><ol>{items}</ol></nav>'
 
 
 def expand(patterns: list[str]) -> list[Path]:
@@ -758,6 +772,7 @@ def evaluation_transcript(path: Path) -> tuple[str, list[tuple[int, str, str]]]:
         "to one conversation, so later ones rely on memory. Each answer shows the tool calls the "
         "model chose and the four automatic checks.</p>",
     ]
+    answer = Markdown(headings_as_text=True)  # the model's own headings stay out of the outline
     for result in results:
         calls = "<br>".join(
             html.escape(f"{c['tool']}({_format_args(c['args'])})") for c in result["called"]
@@ -779,7 +794,7 @@ def evaluation_transcript(path: Path) -> tuple[str, list[tuple[int, str, str]]]:
             f'<div class="qa"><div class="q">[{result["conversation"]}] '
             f'{html.escape(result["question"])}<span class="tag">{tag}</span></div>'
             f'<div class="calls">{calls or "no tool call"}</div>'
-            f'<div class="answer">{Markdown().convert(result["answer"])}</div>'
+            f'<div class="answer">{answer.convert(result["answer"])}</div>'
             f'<div class="checks">{" · ".join(checks)} · {result["seconds"]} s</div></div>'
         )
     return "\n".join(parts), [(2, "appendix-a", "Appendix A: Chatbot answers in the evaluation")]
@@ -845,9 +860,12 @@ def build_html(pages: dict[str, int], quiet: bool = False) -> tuple[Path, set[st
 <style>{css}</style>
 </head>
 <body>
-{cover(meta, Markdown().convert(summary_text))}
-<section class="checklist">{checklist_html}</section>
+{cover(meta)}
 {table_of_contents(toc, pages)}
+<section class="checklist">
+<div class="summary-box">{Markdown().convert(summary_text)}</div>
+{checklist_html}
+</section>
 <main>{main}</main>
 </body>
 </html>"""
